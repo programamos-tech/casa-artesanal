@@ -301,6 +301,7 @@ export default function NewSalePage() {
   /** Qué botón está guardando: evita que ambos muestren loading a la vez */
   const [savingAction, setSavingAction] = useState<'draft' | 'finalize' | null>(null)
   const productRefs = useRef<(HTMLDivElement | null)[]>([])
+  const productSearchRef = useRef<HTMLDivElement>(null)
   const lastSearchTermRef = useRef<string>('')
   const isSubmittingRef = useRef(false)
   // Cache de productos agregados a la venta para mantener su información de stock
@@ -534,6 +535,18 @@ export default function NewSalePage() {
     }
   }, [debouncedProductSearch, user?.storeId])
 
+  // Cerrar la lista de productos al hacer clic fuera del buscador
+  useEffect(() => {
+    if (!showProductDropdown) return
+    const onDocMouseDown = (event: MouseEvent) => {
+      if (!productSearchRef.current?.contains(event.target as Node)) {
+        setShowProductDropdown(false)
+      }
+    }
+    document.addEventListener('mousedown', onDocMouseDown)
+    return () => document.removeEventListener('mousedown', onDocMouseDown)
+  }, [showProductDropdown])
+
   // Scroll automático al elemento resaltado
   useEffect(() => {
     if (highlightedProductIndex >= 0 && productRefs.current[highlightedProductIndex]) {
@@ -613,10 +626,17 @@ export default function NewSalePage() {
     return 'bg-gray-100 text-gray-800 border-gray-300 dark:bg-neutral-950/30 dark:text-gray-300 dark:border-neutral-600'
   }
 
+  const closeProductSearch = () => {
+    setProductSearch('')
+    setShowProductDropdown(false)
+    setHighlightedProductIndex(-1)
+  }
+
   const handleAddProduct = (product: Product) => {
     const existingItem = selectedProducts.find(item => item.productId === product.id)
     if (existingItem) {
       handleUpdateQuantity(existingItem.id, existingItem.quantity + 1)
+      closeProductSearch()
       return
     }
 
@@ -653,9 +673,7 @@ export default function NewSalePage() {
     })
 
     setSelectedProducts(prev => [...prev, newItem])
-    setProductSearch('')
-    setShowProductDropdown(false)
-    setHighlightedProductIndex(-1)
+    closeProductSearch()
   }
 
   const handleRemoveProduct = (itemId: string) => {
@@ -1162,7 +1180,7 @@ export default function NewSalePage() {
                     <label className="mb-2 block text-[11px] font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
                       Buscar producto
                     </label>
-                    <div className="relative">
+                    <div ref={productSearchRef} className="relative">
                       <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
                       <input
                         type="text"
