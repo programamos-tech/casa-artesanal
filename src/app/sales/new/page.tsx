@@ -1084,16 +1084,6 @@ export default function NewSalePage() {
     </div>
   ) : null
 
-  if (draftLoading) {
-    return (
-      <RoleProtectedRoute module="sales" requiredAction="create">
-        <div className="flex min-h-[50vh] items-center justify-center">
-          <p className="text-sm text-zinc-500">Cargando borrador…</p>
-        </div>
-      </RoleProtectedRoute>
-    )
-  }
-
   const lineHandlersRef = useRef({ handleUpdatePrice, handleUpdateDiscount, handleDiscountTypeChange, handleUpdateQuantity, handleQuantityInputChange, handleRemoveProduct })
   lineHandlersRef.current = { handleUpdatePrice, handleUpdateDiscount, handleDiscountTypeChange, handleUpdateQuantity, handleQuantityInputChange, handleRemoveProduct }
   const lineActions = useMemo<SaleLineActions>(() => ({
@@ -1104,6 +1094,16 @@ export default function NewSalePage() {
     handleQuantityInputChange: (id, v) => lineHandlersRef.current.handleQuantityInputChange(id, v),
     handleRemoveProduct: id => lineHandlersRef.current.handleRemoveProduct(id),
   }), [])
+
+  if (draftLoading) {
+    return (
+      <RoleProtectedRoute module="sales" requiredAction="create">
+        <div className="flex min-h-[50vh] items-center justify-center">
+          <p className="text-sm text-zinc-500">Cargando borrador…</p>
+        </div>
+      </RoleProtectedRoute>
+    )
+  }
 
   return (
     <RoleProtectedRoute module="sales" requiredAction="create">
