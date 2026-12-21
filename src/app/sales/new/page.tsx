@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
+import { useState, useEffect, useMemo, useRef, useCallback, memo } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -87,6 +87,175 @@ const inputClass =
   'w-full rounded-lg border border-zinc-200 bg-white px-3 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-violet-500 focus:outline-none focus:ring-2 focus:ring-violet-500/25 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-violet-400 dark:focus:ring-violet-500/20'
 
 const sectionIconClass = 'h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400'
+
+const copCurrencyFormatter = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', minimumFractionDigits: 0 })
+const formatCurrency = (amount: number) => copCurrencyFormatter.format(amount)
+const formatNumber = (value: number): string => {
+  if (!value && value !== 0) return ''
+  return value.toLocaleString('es-CO', { minimumFractionDigits: 0, maximumFractionDigits: 0 })
+}
+
+type SaleLineActions = {
+  handleUpdatePrice: (itemId: string, price: number) => void
+  handleUpdateDiscount: (itemId: string, v: number) => void
+  handleDiscountTypeChange: (itemId: string, t: SaleDiscountType) => void
+  handleUpdateQuantity: (itemId: string, q: number) => void
+  handleQuantityInputChange: (itemId: string, v: string) => void
+  handleRemoveProduct: (itemId: string) => void
+}
+const SaleLineRow = memo(function SaleLineRow({ item, product, selectedClient, isMainStore, actions }: {
+  item: SaleItem; product: Product | undefined; selectedClient: Client | null; isMainStore: boolean; actions: SaleLineActions
+}) {
+                                                    const warehouseStock = product?.stock?.warehouse || 0
+                          const localStock = product?.stock?.store || 0
+                          const reference = item.productReferenceCode || product?.reference || 'N/A'
+                          const alternatePrice =
+                            product && selectedClient
+                              ? getProductAlternatePriceForClient(product, selectedClient.type)
+                              : null
+                          const priceTierLabel = selectedClient
+                            ? getClientPriceFieldLabel(selectedClient.type)
+                            : 'Precio cliente final'
+                          const listPrice = product
+                            ? getProductUnitPriceForClient(product, selectedClient?.type ?? null)
+                            : item.unitPrice
+                          const acquisitionCost = product ? getProductAcquisitionCost(product) : 0
+                          const linePricingAlerts = product
+                            ? getSaleLineAcquisitionAlerts(item, acquisitionCost)
+                            : []
+                          return (
+                            <div
+                              
+                              className="rounded-lg border border-zinc-200/90 bg-zinc-50/80 p-4 dark:border-zinc-700 dark:bg-zinc-950/40"
+                            >
+                              <div className="mb-3 flex items-start justify-between">
+                                <div className="min-w-0 flex-1">
+                                  <h4 className="mb-1 text-base font-semibold text-zinc-900 dark:text-zinc-50">
+                                    {item.productName}
+                                  </h4>
+                                  <div className="mb-2 text-sm text-zinc-500 dark:text-zinc-400">
+                                    {isMainStore
+                                      ? `Ref: ${reference} · Bodega: ${warehouseStock} · Local: ${localStock}`
+                                      : `Ref: ${reference} · Stock: ${localStock}`}
+                                  </div>
+                                  <div className="space-y-1.5">
+                                    <div className="flex flex-wrap items-start gap-6">
+                                      <div className="flex min-w-[9.5rem] flex-col gap-1.5">
+                                        <label
+                                          className={cn(
+                                            'min-h-5 text-sm font-medium leading-5',
+                                            selectedClient && isWholesaleClientType(selectedClient.type)
+                                              ? 'text-blue-700 dark:text-blue-300'
+                                              : 'text-zinc-600 dark:text-zinc-400'
+                                          )}
+                                        >
+                                          {priceTierLabel}
+                                        </label>
+                                        {product ? (
+                                          <SaleLinePriceInput
+                                            itemId={item.id}
+                                            unitPrice={item.unitPrice}
+                                            listPrice={listPrice}
+                                            label={priceTierLabel}
+                                            formatCurrency={formatCurrency}
+                                            onPriceChange={actions.handleUpdatePrice}
+                                            hasError={linePricingAlerts.length > 0}
+                                            isWholesale={Boolean(
+                                              selectedClient &&
+                                                isWholesaleClientType(selectedClient.type)
+                                            )}
+                                          />
+                                        ) : (
+                                          <input
+                                            type="text"
+                                            readOnly
+                                            disabled
+                                            value={formatNumber(item.unitPrice)}
+                                            className="h-9 w-36 rounded-md border border-zinc-200 bg-zinc-100 px-2.5 text-base dark:border-zinc-600 dark:bg-zinc-900/90"
+                                          />
+                                        )}
+                                      </div>
+                                      <div className="flex min-w-[10.5rem] flex-col gap-1.5">
+                                        <span className="text-sm font-medium leading-5 text-zinc-600 dark:text-zinc-400">
+                                          Descuento
+                                        </span>
+                                        <SaleLineDiscountFields
+                                          hideLabel
+                                          discount={item.discount || 0}
+                                          discountType={item.discountType || 'amount'}
+                                          onDiscountChange={v => actions.handleUpdateDiscount(item.id, v)}
+                                          onDiscountTypeChange={t =>
+                                            actions.handleDiscountTypeChange(item.id, t)
+                                          }
+                                          hasError={linePricingAlerts.length > 0}
+                                        />
+                                      </div>
+                                    </div>
+                                    <SaleLinePricingAlerts
+                                      alerts={linePricingAlerts}
+                                      className="mt-1.5 flex max-w-md flex-col gap-1"
+                                    />
+                                    {alternatePrice && alternatePrice.amount > 0 && (
+                                      <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                                        {alternatePrice.label}:{' '}
+                                        <span className="line-through tabular-nums">
+                                          {formatCurrency(alternatePrice.amount)}
+                                        </span>
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+                                <div className="ml-3 text-right">
+                                  <div className="text-lg font-bold tabular-nums text-zinc-900 dark:text-zinc-50">
+                                    {formatCurrency(item.total)}
+                                  </div>
+                                  <div className="text-sm text-zinc-500 dark:text-zinc-400">Subtotal línea</div>
+                                </div>
+                              </div>
+                              
+                              <div className="flex items-center justify-between border-t border-zinc-200 pt-2 dark:border-zinc-700">
+                                <div className="flex items-center gap-2">
+                                  <span className="text-sm font-medium text-zinc-600 dark:text-zinc-400">Cantidad</span>
+                                  <div className="flex items-center gap-1">
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => actions.handleUpdateQuantity(item.id, item.quantity - 1)}
+                                      className="h-8 w-8 p-0"
+                                    >
+                                      <Minus className="h-4 w-4" />
+                                    </Button>
+                                    <input
+                                      type="text"
+                                      value={item.quantity}
+                                      onChange={(e) => actions.handleQuantityInputChange(item.id, e.target.value)}
+                                      className="h-8 w-16 rounded-md border border-zinc-200 bg-white text-center text-base font-semibold text-zinc-900 focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-400/25 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
+                                      min="1"
+                                    />
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => actions.handleUpdateQuantity(item.id, item.quantity + 1)}
+                                      className="h-8 w-8 p-0"
+                                    >
+                                      <Plus className="h-4 w-4" />
+                                    </Button>
+                                  </div>
+                                </div>
+                                
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => actions.handleRemoveProduct(item.id)}
+                                  className="h-8 px-3 text-sm text-red-600 hover:bg-red-50 hover:text-red-700 dark:text-red-400 dark:hover:bg-red-950/50"
+                                >
+                                  <X className="mr-1 h-4 w-4" />
+                                  Quitar
+                                </Button>
+                              </div>
+                            </div>
+                          )
+})
 
 export default function NewSalePage() {
   const router = useRouter()
@@ -545,11 +714,6 @@ export default function NewSalePage() {
     handleUpdateQuantity(itemId, numValue)
   }
 
-  const formatNumber = (value: number): string => {
-    if (!value && value !== 0) return ''
-    return value.toLocaleString('es-CO', { minimumFractionDigits: 0, maximumFractionDigits: 0 })
-  }
-
   const parseNumber = (value: string): number => {
     // Remover puntos y espacios, luego parsear
     const cleaned = value.replace(/[^\d]/g, '')
@@ -676,13 +840,7 @@ export default function NewSalePage() {
     return buildMixedPaymentsPayload(mixedPayments, mixedCashOwed)
   }
 
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('es-CO', {
-      style: 'currency',
-      currency: 'COP',
-      minimumFractionDigits: 0
-    }).format(amount)
-  }
+
 
   const hasAcquisitionCostIssues = useMemo(
     () =>
@@ -936,6 +1094,17 @@ export default function NewSalePage() {
     )
   }
 
+  const lineHandlersRef = useRef({ handleUpdatePrice, handleUpdateDiscount, handleDiscountTypeChange, handleUpdateQuantity, handleQuantityInputChange, handleRemoveProduct })
+  lineHandlersRef.current = { handleUpdatePrice, handleUpdateDiscount, handleDiscountTypeChange, handleUpdateQuantity, handleQuantityInputChange, handleRemoveProduct }
+  const lineActions = useMemo<SaleLineActions>(() => ({
+    handleUpdatePrice: (id, v) => lineHandlersRef.current.handleUpdatePrice(id, v),
+    handleUpdateDiscount: (id, v) => lineHandlersRef.current.handleUpdateDiscount(id, v),
+    handleDiscountTypeChange: (id, t) => lineHandlersRef.current.handleDiscountTypeChange(id, t),
+    handleUpdateQuantity: (id, q) => lineHandlersRef.current.handleUpdateQuantity(id, q),
+    handleQuantityInputChange: (id, v) => lineHandlersRef.current.handleQuantityInputChange(id, v),
+    handleRemoveProduct: id => lineHandlersRef.current.handleRemoveProduct(id),
+  }), [])
+
   return (
     <RoleProtectedRoute module="sales" requiredAction="create">
       <div className="min-h-screen bg-zinc-50 pb-28 dark:bg-zinc-950 xl:pb-8">
@@ -1098,158 +1267,16 @@ export default function NewSalePage() {
                         </Badge>
                       </div>
                       <div className="space-y-3">
-                        {orderedSelectedProducts.map(item => {
-                          const product = findProductById(item.productId)
-                          const warehouseStock = product?.stock?.warehouse || 0
-                          const localStock = product?.stock?.store || 0
-                          const reference = item.productReferenceCode || product?.reference || 'N/A'
-                          const alternatePrice =
-                            product && selectedClient
-                              ? getProductAlternatePriceForClient(product, selectedClient.type)
-                              : null
-                          const priceTierLabel = selectedClient
-                            ? getClientPriceFieldLabel(selectedClient.type)
-                            : 'Precio cliente final'
-                          const listPrice = product
-                            ? getProductUnitPriceForClient(product, selectedClient?.type ?? null)
-                            : item.unitPrice
-                          const acquisitionCost = product ? getProductAcquisitionCost(product) : 0
-                          const linePricingAlerts = product
-                            ? getSaleLineAcquisitionAlerts(item, acquisitionCost)
-                            : []
-                          return (
-                            <div
-                              key={item.id}
-                              className="rounded-lg border border-zinc-200/90 bg-zinc-50/80 p-4 dark:border-zinc-700 dark:bg-zinc-950/40"
-                            >
-                              <div className="mb-3 flex items-start justify-between">
-                                <div className="min-w-0 flex-1">
-                                  <h4 className="mb-1 text-base font-semibold text-zinc-900 dark:text-zinc-50">
-                                    {item.productName}
-                                  </h4>
-                                  <div className="mb-2 text-sm text-zinc-500 dark:text-zinc-400">
-                                    {isMainStore
-                                      ? `Ref: ${reference} · Bodega: ${warehouseStock} · Local: ${localStock}`
-                                      : `Ref: ${reference} · Stock: ${localStock}`}
-                                  </div>
-                                  <div className="space-y-1.5">
-                                    <div className="flex flex-wrap items-start gap-6">
-                                      <div className="flex min-w-[9.5rem] flex-col gap-1.5">
-                                        <label
-                                          className={cn(
-                                            'min-h-5 text-sm font-medium leading-5',
-                                            selectedClient && isWholesaleClientType(selectedClient.type)
-                                              ? 'text-blue-700 dark:text-blue-300'
-                                              : 'text-zinc-600 dark:text-zinc-400'
-                                          )}
-                                        >
-                                          {priceTierLabel}
-                                        </label>
-                                        {product ? (
-                                          <SaleLinePriceInput
-                                            itemId={item.id}
-                                            unitPrice={item.unitPrice}
-                                            listPrice={listPrice}
-                                            label={priceTierLabel}
-                                            formatCurrency={formatCurrency}
-                                            onPriceChange={handleUpdatePrice}
-                                            hasError={linePricingAlerts.length > 0}
-                                            isWholesale={Boolean(
-                                              selectedClient &&
-                                                isWholesaleClientType(selectedClient.type)
-                                            )}
-                                          />
-                                        ) : (
-                                          <input
-                                            type="text"
-                                            readOnly
-                                            disabled
-                                            value={formatNumber(item.unitPrice)}
-                                            className="h-9 w-36 rounded-md border border-zinc-200 bg-zinc-100 px-2.5 text-base dark:border-zinc-600 dark:bg-zinc-900/90"
-                                          />
-                                        )}
-                                      </div>
-                                      <div className="flex min-w-[10.5rem] flex-col gap-1.5">
-                                        <span className="text-sm font-medium leading-5 text-zinc-600 dark:text-zinc-400">
-                                          Descuento
-                                        </span>
-                                        <SaleLineDiscountFields
-                                          hideLabel
-                                          discount={item.discount || 0}
-                                          discountType={item.discountType || 'amount'}
-                                          onDiscountChange={v => handleUpdateDiscount(item.id, v)}
-                                          onDiscountTypeChange={t =>
-                                            handleDiscountTypeChange(item.id, t)
-                                          }
-                                          hasError={linePricingAlerts.length > 0}
-                                        />
-                                      </div>
-                                    </div>
-                                    <SaleLinePricingAlerts
-                                      alerts={linePricingAlerts}
-                                      className="mt-1.5 flex max-w-md flex-col gap-1"
-                                    />
-                                    {alternatePrice && alternatePrice.amount > 0 && (
-                                      <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                                        {alternatePrice.label}:{' '}
-                                        <span className="line-through tabular-nums">
-                                          {formatCurrency(alternatePrice.amount)}
-                                        </span>
-                                      </p>
-                                    )}
-                                  </div>
-                                </div>
-                                <div className="ml-3 text-right">
-                                  <div className="text-lg font-bold tabular-nums text-zinc-900 dark:text-zinc-50">
-                                    {formatCurrency(item.total)}
-                                  </div>
-                                  <div className="text-sm text-zinc-500 dark:text-zinc-400">Subtotal línea</div>
-                                </div>
-                              </div>
-                              
-                              <div className="flex items-center justify-between border-t border-zinc-200 pt-2 dark:border-zinc-700">
-                                <div className="flex items-center gap-2">
-                                  <span className="text-sm font-medium text-zinc-600 dark:text-zinc-400">Cantidad</span>
-                                  <div className="flex items-center gap-1">
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      onClick={() => handleUpdateQuantity(item.id, item.quantity - 1)}
-                                      className="h-8 w-8 p-0"
-                                    >
-                                      <Minus className="h-4 w-4" />
-                                    </Button>
-                                    <input
-                                      type="text"
-                                      value={item.quantity}
-                                      onChange={(e) => handleQuantityInputChange(item.id, e.target.value)}
-                                      className="h-8 w-16 rounded-md border border-zinc-200 bg-white text-center text-base font-semibold text-zinc-900 focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-400/25 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
-                                      min="1"
-                                    />
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      onClick={() => handleUpdateQuantity(item.id, item.quantity + 1)}
-                                      className="h-8 w-8 p-0"
-                                    >
-                                      <Plus className="h-4 w-4" />
-                                    </Button>
-                                  </div>
-                                </div>
-                                
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() => handleRemoveProduct(item.id)}
-                                  className="h-8 px-3 text-sm text-red-600 hover:bg-red-50 hover:text-red-700 dark:text-red-400 dark:hover:bg-red-950/50"
-                                >
-                                  <X className="mr-1 h-4 w-4" />
-                                  Quitar
-                                </Button>
-                              </div>
-                            </div>
-                          )
-                        })}
+                        {orderedSelectedProducts.map(item => (
+                          <SaleLineRow
+                            key={item.id}
+                            item={item}
+                            product={findProductById(item.productId)}
+                            selectedClient={selectedClient}
+                            isMainStore={isMainStore}
+                            actions={lineActions}
+                          />
+                        ))}
                       </div>
                     </div>
                   )}
