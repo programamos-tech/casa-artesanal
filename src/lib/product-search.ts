@@ -142,3 +142,34 @@ export function compareProductsBySearchRelevance(
 ): number {
   return scoreProductSearch(b, query) - scoreProductSearch(a, query)
 }
+
+/**
+ * Busca en un catálogo ya cargado con las mismas reglas del servidor: un código busca por
+ * referencia (exacta o que empiece igual) y un texto por nombre, referencia o marca.
+ */
+export function searchCatalog<T extends SearchableProduct>(catalog: T[], query: string): T[] {
+  const q = query.trim()
+  if (!q) return []
+
+  let matches: T[] = []
+  if (isReferenceLikeQuery(q)) {
+    const lower = q.toLowerCase()
+    const variants = new Set(referenceExactVariants(q))
+    matches = catalog.filter((product) => {
+      const reference = product.reference || ''
+      return variants.has(reference) || reference.toLowerCase().startsWith(lower)
+    })
+  }
+  if (matches.length === 0) {
+    matches = catalog.filter((product) => productMatchesSearch(product, q))
+  }
+
+  return matches
+    .map((product) => ({ product, score: scoreProductSearch(product, q) }))
+    .sort(
+      (a, b) =>
+        b.score - a.score ||
+        (a.product.name || '').localeCompare(b.product.name || '', 'es', { numeric: true })
+    )
+    .map(({ product }) => product)
+}

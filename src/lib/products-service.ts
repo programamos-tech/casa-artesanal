@@ -45,6 +45,13 @@ const PRODUCT_LIST_SELECT =
 const PRODUCT_SEARCH_SELECT =
   'id, name, category_id, brand, reference, price, retail_price, wholesale_price, cost, stock_warehouse, stock_store, status, image_url, created_at, updated_at, categories:category_id ( id, name )'
 
+type StoreStockRow = {
+  product_id: string
+  quantity: number | null
+  cost?: number | null
+  price?: number | null
+}
+
 type DbProductRow = {
   id: string
   name: string
@@ -57,6 +64,8 @@ type DbProductRow = {
   retail_price?: number | null
   wholesale_price?: number | null
   cost?: number | null
+  stock_warehouse?: number | null
+  stock_store?: number | null
   status: string
   image_url?: string | null
   created_at: string
@@ -1326,6 +1335,78 @@ export class ProductsService {
     }
   }
 
+  /** Fila de `products` → producto con stock, costo y precio de la tienda. */
+  private static mapRowsForStore(
+    rows: DbProductRow[],
+    isMainStore: boolean,
+    storeStockRows: StoreStockRow[]
+  ): Product[] {
+    const byProduct = new Map(storeStockRows.map((row) => [row.product_id, row]))
+    return rows.map((row) => {
+      if (isMainStore) {
+        const warehouse = Number(row.stock_warehouse ?? 0)
+        const store = Number(row.stock_store ?? 0)
+        return this.mapDbProduct(
+          row,
+          { warehouse, store, total: warehouse + store },
+          this.buildProductPriceOverrides(row, true, Number(row.cost ?? 0), 0)
+        )
+      }
+      const own = byProduct.get(row.id)
+      const quantity = Number(own?.quantity) || 0
+      return this.mapDbProduct(
+        row,
+        { warehouse: 0, store: quantity, total: quantity },
+        this.buildProductPriceOverrides(
+          row,
+          false,
+          this.microStoreAcquisitionCost(own),
+          this.microStoreSalePrice(own)
+        )
+      )
+    })
+  }
+
+  /** Catálogo activo completo de una tienda, para buscar en memoria al facturar. Lanza si falla. */
+  static async getSaleCatalog(storeId?: string | null): Promise<Product[]> {
+    const MAIN_STORE_ID = '00000000-0000-0000-0000-000000000001'
+    const isMainStore = !storeId || storeId === MAIN_STORE_ID
+    const pageSize = 1000 // tope de filas por consulta en Supabase
+
+    const loadProducts = async () => {
+      const rows: DbProductRow[] = []
+      for (let from = 0; ; from += pageSize) {
+        const { data, error } = await supabase
+          .from('products')
+          .select(PRODUCT_SEARCH_SELECT)
+          .eq('status', 'active')
+          .order('id')
+          .range(from, from + pageSize - 1)
+        if (error) throw error
+        rows.push(...((data ?? []) as DbProductRow[]))
+        if ((data ?? []).length < pageSize) return rows
+      }
+    }
+    const loadStoreStock = async () => {
+      const rows: StoreStockRow[] = []
+      if (isMainStore) return rows
+      for (let from = 0; ; from += pageSize) {
+        const { data, error } = await supabase
+          .from('store_stock')
+          .select('product_id, quantity, cost, price')
+          .eq('store_id', storeId)
+          .order('id')
+          .range(from, from + pageSize - 1)
+        if (error) throw error
+        rows.push(...(data ?? []))
+        if ((data ?? []).length < pageSize) return rows
+      }
+    }
+
+    const [rows, storeStockRows] = await Promise.all([loadProducts(), loadStoreStock()])
+    return this.mapRowsForStore(rows, isMainStore, storeStockRows)
+  }
+
   /**
    * Buscar productos por nombre, referencia o marca.
    * - Referencia (ej. "315"): match exacto/prefijo, consulta liviana e index-friendly.
@@ -1384,72 +1465,18 @@ export class ProductsService {
       const MAIN_STORE_ID = '00000000-0000-0000-0000-000000000001'
       const isMainStore = !currentStoreId || currentStoreId === MAIN_STORE_ID
 
-      const rows = data ?? []
-      const productIds = rows.map((p: { id: string }) => p.id)
-
-      let stockMap = new Map<string, { warehouse: number; store: number; total: number }>()
-      let costPriceMap = new Map<string, { cost: number | null; price: number | null }>()
-
-      if (!isMainStore && currentStoreId && productIds.length > 0) {
+      const rows = (data ?? []) as DbProductRow[]
+      let storeStockRows: StoreStockRow[] = []
+      if (!isMainStore && currentStoreId && rows.length > 0) {
         // Una sola consulta: stock + costo/precio de la microtienda
         const { data: storeStockData } = await supabaseAdmin
           .from('store_stock')
           .select('product_id, quantity, cost, price')
           .eq('store_id', currentStoreId)
-          .in('product_id', productIds)
-
-        if (storeStockData) {
-          for (const item of storeStockData) {
-            const quantity = Number(item.quantity) || 0
-            stockMap.set(item.product_id, {
-              warehouse: 0,
-              store: quantity,
-              total: quantity,
-            })
-            costPriceMap.set(item.product_id, {
-              cost: item.cost,
-              price: item.price,
-            })
-          }
-        }
-
-        for (const id of productIds) {
-          if (!stockMap.has(id)) {
-            stockMap.set(id, { warehouse: 0, store: 0, total: 0 })
-          }
-        }
+          .in('product_id', rows.map((row) => row.id))
+        storeStockRows = storeStockData ?? []
       }
-
-      const mappedProducts = rows.map((product: any) => {
-        const stock = isMainStore
-          ? {
-              warehouse: Number(product.stock_warehouse ?? 0),
-              store: Number(product.stock_store ?? 0),
-              total:
-                Number(product.stock_warehouse ?? 0) + Number(product.stock_store ?? 0),
-            }
-          : stockMap.get(product.id) || { warehouse: 0, store: 0, total: 0 }
-
-        let productCost = product.cost
-        let productPrice = product.price
-
-        if (!isMainStore) {
-          const storeStockCostPrice = costPriceMap.get(product.id)
-          if (storeStockCostPrice) {
-            productCost = this.microStoreAcquisitionCost(storeStockCostPrice)
-            productPrice = this.microStoreSalePrice(storeStockCostPrice)
-          } else {
-            productCost = 0
-            productPrice = 0
-          }
-        }
-
-        return this.mapDbProduct(
-          product,
-          stock,
-          this.buildProductPriceOverrides(product, isMainStore, productCost, productPrice)
-        )
-      })
+      const mappedProducts = this.mapRowsForStore(rows, isMainStore, storeStockRows)
 
       const filteredProducts = this.applyStockFilterToProducts(mappedProducts, stockFilter)
       return [...filteredProducts].sort((a, b) =>

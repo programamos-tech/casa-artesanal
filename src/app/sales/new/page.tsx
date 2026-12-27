@@ -37,6 +37,7 @@ import {
   isReferenceLikeQuery,
   minSearchLength,
   productMatchesSearch,
+  searchCatalog,
 } from '@/lib/product-search'
 import { StoreBadge } from '@/components/ui/store-badge'
 import { cardShell } from '@/lib/card-shell'
@@ -74,6 +75,7 @@ import {
 } from '@/lib/sale-line-pricing-validation'
 import { syncSaleLinePricesForClient } from '@/lib/sale-line-pricing-sync'
 import { useSaleClientSearch } from '@/hooks/use-sale-client-search'
+import { useSaleCatalog } from '@/hooks/use-sale-catalog'
 import { CopIntegerInput } from '@/components/sales/cop-integer-input'
 import { useCashOperationGate } from '@/components/caja/cash-operation-gate-provider'
 import { isCashOperationBlockedError } from '@/lib/cash-operation-gate'
@@ -287,6 +289,14 @@ export default function NewSalePage() {
   } = useSaleClientSearch(clients, searchClients)
   const [productSearch, setProductSearch] = useState('')
   const [debouncedProductSearch, setDebouncedProductSearch] = useState('')
+  const { catalog, refreshIfStale: refreshCatalog } = useSaleCatalog(user?.storeId, Boolean(user))
+  const catalogMatches = useMemo(
+    () => (catalog ? searchCatalog(catalog, productSearch) : []),
+    [catalog, productSearch]
+  )
+  const foundInCatalog = catalogMatches.length > 0
+  const needsServerSearch =
+    !foundInCatalog && productSearch.trim() === debouncedProductSearch.trim()
   const [showClientDropdown, setShowClientDropdown] = useState(false)
   const [showProductDropdown, setShowProductDropdown] = useState(false)
   const [transportPrice, setTransportPrice] = useState(0)
@@ -483,13 +493,13 @@ export default function NewSalePage() {
     return () => clearTimeout(timer)
   }, [productSearch])
 
-  // Buscar productos cuando el usuario escriba — directo al servicio (no muta inventario)
+  // Respaldo en el servidor: solo si el catálogo no ha cargado o no encontró nada
   useEffect(() => {
     let cancelled = false
     const searchTerm = debouncedProductSearch.trim()
     const minLen = minSearchLength(searchTerm)
     
-    if (searchTerm.length < minLen) {
+    if (!needsServerSearch || searchTerm.length < minLen) {
       lastSearchTermRef.current = ''
       setSearchedProducts([])
       setIsSearchingProducts(false)
@@ -535,7 +545,7 @@ export default function NewSalePage() {
     return () => {
       cancelled = true
     }
-  }, [debouncedProductSearch, user?.storeId])
+  }, [debouncedProductSearch, user?.storeId, needsServerSearch])
 
   // Cerrar la lista de productos al hacer clic fuera del buscador
   useEffect(() => {
@@ -562,6 +572,8 @@ export default function NewSalePage() {
 
   // Filtrar productos - SIMPLIFICADO como en credit-modal
   const filteredProducts = useMemo(() => {
+    if (foundInCatalog) return catalogMatches
+
     const searchTerm = debouncedProductSearch.trim()
     
     // Si no hay búsqueda, mostrar productos con stock
@@ -587,7 +599,7 @@ export default function NewSalePage() {
         return productMatchesSearch(product, searchTerm)
       })
       .sort((a, b) => compareProductsBySearchRelevance(a, b, searchTerm))
-  }, [products, debouncedProductSearch, searchedProducts])
+  }, [products, debouncedProductSearch, searchedProducts, foundInCatalog, catalogMatches])
 
   const visibleProducts = useMemo(() => filteredProducts.slice(0, 15), [filteredProducts])
 
@@ -1179,7 +1191,7 @@ export default function NewSalePage() {
                     Productos
                   </CardTitle>
                   <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-                    Busca por nombre, referencia o marca (desde 1 carácter en local; búsqueda amplia desde 2).
+                    Busca por nombre, referencia o marca.
                   </p>
                 </CardHeader>
                 <CardContent className="space-y-4 overflow-visible p-4 md:p-6 md:pt-4">
@@ -1196,15 +1208,19 @@ export default function NewSalePage() {
                         onChange={(e) => {
                           setProductSearch(e.target.value)
                           setShowProductDropdown(e.target.value.length > 0)
+                          void refreshCatalog()
                         }}
                         onKeyDown={handleProductSearchKeyDown}
-                        onFocus={() => setShowProductDropdown(true)}
+                        onFocus={() => {
+                          setShowProductDropdown(true)
+                          void refreshCatalog()
+                        }}
                         className={cn(inputClass, 'pl-10')}
                       />
                       
                       {showProductDropdown && productSearch && (
                         <div className="scrollbar-hide absolute left-0 right-0 top-full z-[100] mt-1 max-h-96 overflow-y-auto overscroll-contain rounded-xl border border-zinc-200 bg-white shadow-lg ring-1 ring-black/5 dark:border-zinc-700 dark:bg-zinc-900 dark:ring-white/10">
-                          {isSearchingProducts ? (
+                          {isSearchingProducts && !foundInCatalog ? (
                             <div className="p-4 text-center">
                               <div className="mx-auto mb-2 h-6 w-6 animate-spin rounded-full border-2 border-zinc-200 border-t-zinc-600 dark:border-zinc-700 dark:border-t-zinc-300" />
                               <div className="text-sm text-zinc-500 dark:text-zinc-400">Buscando productos…</div>
