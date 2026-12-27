@@ -25,7 +25,7 @@ interface SalesContextType {
   currentPage: number
   totalSales: number
   hasMore: boolean
-  createSale: (saleData: Omit<Sale, 'id' | 'createdAt'>) => Promise<void>
+  createSale: (saleData: Omit<Sale, 'id' | 'createdAt'>, requestId?: string) => Promise<void>
   updateSale: (id: string, saleData: Partial<Sale>) => Promise<void>
   deleteSale: (id: string) => Promise<void>
   cancelSale: (id: string, reason: string) => Promise<{ success: boolean, totalRefund?: number }>
@@ -81,14 +81,14 @@ export function SalesProvider({ children }: { children: ReactNode }) {
     fetchSales()
   }, [fetchSales, currentUser?.storeId])
 
-  const createSale = async (saleData: Omit<Sale, 'id' | 'createdAt'>) => {
+  const createSale = async (saleData: Omit<Sale, 'id' | 'createdAt'>, requestId?: string) => {
     if (!currentUser?.id) {
       throw new Error('Usuario no autenticado')
     }
 
     try {
-      const newSale = await SalesService.createSale(saleData, currentUser.id)
-      setSales(prev => [newSale, ...prev])
+      const newSale = await SalesService.createSale(saleData, currentUser.id, requestId)
+      setSales(prev => [newSale, ...prev.filter(sale => sale.id !== newSale.id)])
     } catch (error) {
       throw error
     }

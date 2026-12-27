@@ -3,7 +3,7 @@ import { Sale, SaleItem, SalePayment } from '@/types'
 import { AuthService } from './auth-service'
 import { ProductsService } from './products-service'
 import { getCurrentUserStoreId, canAccessAllStores, getCurrentUser } from './store-helper'
-import { assertCashReadyForOperation } from './cash-operation-gate'
+import { assertCashReadyForOperation, CashOperationBlockedError } from './cash-operation-gate'
 
 function readTransportPrice(row: { transport_price?: number | string | null } | null | undefined): number {
   return Math.max(0, Number(row?.transport_price ?? 0) || 0)
@@ -792,239 +792,95 @@ export class SalesService {
     }
   }
 
-  static async createSale(saleData: Omit<Sale, 'id' | 'createdAt'>, currentUserId: string): Promise<Sale> {
+  /**
+   * Crea la venta en un solo viaje (RPC create_sale_atomic): caja, número, stock, ítems y cobro
+   * se guardan juntos o no se guarda nada.
+   * `requestId`: mismo id en un reintento devuelve la venta ya guardada en vez de duplicarla.
+   */
+  static async createSale(
+    saleData: Omit<Sale, 'id' | 'createdAt'>,
+    currentUserId: string,
+    requestId?: string
+  ): Promise<Sale> {
     try {
-      const storeId = getCurrentUserStoreId()
-      // Sync desde localStorage — evita round-trip a users en cada venta
+      const storeId = getCurrentUserStoreId() || '00000000-0000-0000-0000-000000000001'
       const currentUser = getCurrentUser()
-
-      const needsSellerLookup =
-        Boolean(saleData.sellerId) && (!saleData.sellerName || !saleData.sellerEmail)
-
-      const sellerLookup = needsSellerLookup
-        ? await supabase
-            .from('users')
-            .select('id, name, email')
-            .eq('id', saleData.sellerId!)
-            .maybeSingle()
-            .then(({ data }) => data)
-            .catch(() => null)
-        : null
-
-      let sellerId = saleData.sellerId || currentUser?.id || currentUserId
-      let sellerName = saleData.sellerName || currentUser?.name || 'Usuario'
-      let sellerEmail = saleData.sellerEmail || currentUser?.email || ''
-
-      if (sellerLookup) {
-        sellerId = sellerLookup.id
-        sellerName = sellerLookup.name || sellerName
-        sellerEmail = sellerLookup.email || sellerEmail
-      }
-
       const isDraft = saleData.status === 'draft'
-      const clientId = saleData.clientId?.trim() || null
-      const clientName = saleData.clientName?.trim() || (isDraft ? 'Sin cliente' : '')
-      const paymentMethod =
-        saleData.paymentMethod || (isDraft ? 'pending' : '')
+      const dueDate = (saleData as Sale & { dueDate?: string }).dueDate || null
 
-      if (!isDraft) {
-        if (!clientId || !clientName) {
-          throw new Error('Debes seleccionar un cliente para facturar.')
+      const { data: result, error } = await supabase.rpc('create_sale_atomic', {
+        p_sale: {
+          id: requestId ?? null,
+          store_id: storeId,
+          client_id: saleData.clientId,
+          client_name: saleData.clientName,
+          total: saleData.total,
+          subtotal: saleData.subtotal,
+          tax: saleData.tax,
+          transport_price: saleData.transportPrice ?? 0,
+          discount: saleData.discount,
+          discount_type: saleData.discountType || 'amount',
+          status: saleData.status,
+          payment_method: saleData.paymentMethod,
+          seller_id: saleData.sellerId || currentUser?.id || currentUserId,
+          seller_name: saleData.sellerName || currentUser?.name || 'Usuario',
+          seller_email: saleData.sellerEmail || currentUser?.email || '',
+          notes: saleData.notes ?? null,
+          due_date: dueDate,
+          created_by: currentUserId || null,
+          created_by_name: currentUser?.name || 'Usuario',
+          items: (saleData.items ?? []).map((item) => ({
+            product_id: item.productId,
+            product_name: item.productName,
+            product_reference_code: item.productReferenceCode || null,
+            quantity: item.quantity,
+            unit_price: item.unitPrice,
+            discount: item.discount || 0,
+            discount_type: item.discountType || 'amount',
+            total: item.total,
+          })),
+          payments: (saleData.payments ?? []).map((payment) => ({
+            payment_type: payment.paymentType,
+            amount: payment.amount,
+          })),
+        },
+      })
+
+      if (error) {
+        if (error.message === 'CASH_MUST_OPEN') {
+          throw new CashOperationBlockedError('must_open', 'sale')
         }
-        if (!paymentMethod || paymentMethod === 'pending') {
-          throw new Error('Debes seleccionar un método de pago para facturar.')
+        if (error.message === 'CASH_MUST_CLOSE') {
+          throw new CashOperationBlockedError('must_close', 'sale')
         }
-        await assertCashReadyForOperation('sale', storeId)
+        if (!error.code && requestId) {
+          throw new Error(
+            'Se perdió la conexión. Intenta de nuevo sin cambiar la factura: si ya quedó guardada, no se duplicará.'
+          )
+        }
+        throw new Error(error.message || 'No se pudo crear la venta')
       }
 
-      const resolvedStoreId = storeId || '00000000-0000-0000-0000-000000000001'
-      let sale: any = null
-      let invoiceNumber = ''
-
-      // Reintentar si choca el índice único de factura (carrera entre dos ventas)
-      for (let attempt = 0; attempt < 5; attempt++) {
-        invoiceNumber = await this.getNextInvoiceNumber(resolvedStoreId)
-        const { data, error: saleError } = await supabase
-          .from('sales')
-          .insert({
-            client_id: clientId,
-            client_name: clientName || 'Sin cliente',
-            total: saleData.total,
-            subtotal: saleData.subtotal,
-            tax: saleData.tax,
-            transport_price: saleData.transportPrice ?? 0,
-            discount: saleData.discount,
-            discount_type: saleData.discountType || 'amount',
-            status: saleData.status,
-            payment_method: paymentMethod || 'pending',
-            invoice_number: invoiceNumber,
-            seller_id: sellerId,
-            seller_name: sellerName,
-            seller_email: sellerEmail,
-            store_id: resolvedStoreId,
-            notes: saleData.notes?.trim() || null,
-          })
-          .select()
-          .single()
-
-        if (!saleError && data) {
-          sale = data
-          break
-        }
-
-        const isDupInvoice =
-          saleError?.code === '23505' &&
-          String(saleError.message || saleError.details || '').includes('sales_unique_invoice')
-        if (!isDupInvoice || attempt === 4) {
-          throw saleError
-        }
-      }
-
-      if (!sale) {
-        throw new Error('No se pudo crear la venta con un número de factura único')
-      }
-
-      let itemsWithStockInfo: Array<any> = []
-      let insertedItems: Array<{
+      const sale = result.sale
+      const insertedItems: Array<{
         id: string
         product_id: string
         product_name: string
         product_reference_code: string | null
         quantity: number
         unit_price: number
-        discount: number
+        discount: number | null
         total: number
-      }> = []
-
-      const hasItems = Boolean(saleData.items && saleData.items.length > 0)
-
-      if (hasItems && !isDraft) {
-        const batchResult = await ProductsService.deductStockForSaleBatch(
-          saleData.items!.map((item) => ({
-            productId: item.productId,
-            quantity: item.quantity,
-            productName: item.productName,
-            productReferenceCode: item.productReferenceCode,
-            unitPrice: item.unitPrice,
-            totalPrice: item.totalPrice
-          })),
-          currentUserId
-        )
-        if (!batchResult.success || !batchResult.itemsWithStockInfo) {
-          await supabase.from('sales').delete().eq('id', sale.id)
-          throw new Error(
-            `No hay suficiente stock para el producto: ${batchResult.failedProductName ?? 'desconocido'}`
-          )
-        }
-        itemsWithStockInfo = batchResult.itemsWithStockInfo
-      } else if (hasItems) {
-        itemsWithStockInfo = saleData.items!.map((item) => ({
-          productName: item.productName,
-          productReference: item.productReferenceCode,
-          quantity: item.quantity,
-          unitPrice: item.unitPrice,
-          totalPrice: item.totalPrice
-        }))
-      }
-
-      // Ítems + pago/crédito en paralelo (no dependen entre sí)
-      const parallelTasks: Promise<void>[] = []
-
-      if (hasItems) {
-        parallelTasks.push(
-          (async () => {
-            const saleItems = saleData.items!.map((item) => ({
-              sale_id: sale.id,
-              product_id: item.productId,
-              product_name: item.productName,
-              product_reference_code: item.productReferenceCode || null,
-              quantity: item.quantity,
-              unit_price: item.unitPrice,
-              discount: item.discount || 0,
-              discount_type: item.discountType || 'amount',
-              total: item.total
-            }))
-
-            const { data: insertedItemsData, error: itemsError } = await supabase
-              .from('sale_items')
-              .insert(saleItems)
-              .select(
-                'id, product_id, product_name, product_reference_code, quantity, unit_price, discount, discount_type, total'
-              )
-
-            if (itemsError) throw itemsError
-            insertedItems = insertedItemsData ?? []
-          })()
-        )
-      }
-
-      if (!isDraft) {
-        if (saleData.paymentMethod === 'mixed' && saleData.payments && saleData.payments.length > 0) {
-          parallelTasks.push(
-            (async () => {
-              const paymentRecords = saleData.payments!.map((payment) => ({
-                sale_id: sale.id,
-                payment_type: payment.paymentType,
-                amount: payment.amount
-              }))
-              const { error: paymentsError } = await supabase
-                .from('sale_payments')
-                .insert(paymentRecords)
-              if (paymentsError) throw paymentsError
-            })()
-          )
-        } else if (saleData.paymentMethod === 'credit') {
-          parallelTasks.push(
-            (async () => {
-              const { CreditsService } = await import('./credits-service')
-              await CreditsService.createCredit({
-                saleId: sale.id,
-                clientId: saleData.clientId,
-                clientName: saleData.clientName,
-                invoiceNumber: invoiceNumber,
-                totalAmount: saleData.total,
-                paidAmount: 0,
-                pendingAmount: saleData.total,
-                status: 'pending',
-                dueDate: (saleData as Sale & { dueDate?: string }).dueDate || null,
-                lastPaymentAmount: null,
-                lastPaymentDate: null,
-                lastPaymentUser: null,
-                createdBy: currentUserId,
-                createdByName: currentUser?.name || 'Usuario'
-              })
-            })()
-          )
-        } else if (saleData.paymentMethod) {
-          parallelTasks.push(
-            (async () => {
-              // Canal de cobro para reportes
-              const { error: salePayError } = await supabase.from('sale_payments').insert({
-                sale_id: sale.id,
-                payment_type: saleData.paymentMethod,
-                amount: saleData.total,
-              })
-              if (salePayError) throw salePayError
-
-              const { error: paymentError } = await supabase.from('payments').insert({
-                sale_id: sale.id,
-                client_id: saleData.clientId,
-                client_name: saleData.clientName,
-                invoice_number: invoiceNumber,
-                total_amount: saleData.total,
-                paid_amount: saleData.paymentMethod === 'cash' ? saleData.total : 0,
-                pending_amount: saleData.paymentMethod === 'cash' ? 0 : saleData.total,
-                status: saleData.paymentMethod === 'cash' ? 'completed' : 'pending'
-              })
-              if (paymentError) throw paymentError
-            })()
-          )
-        }
-      }
-
-      if (parallelTasks.length > 0) {
-        await Promise.all(parallelTasks)
-      }
+      }> = result.items
+      const invoiceNumber: string = sale.invoice_number
+      const itemsWithStockInfo = (saleData.items ?? []).map((item) => ({
+        productName: item.productName,
+        productReference: item.productReferenceCode,
+        quantity: item.quantity,
+        unitPrice: item.unitPrice,
+        totalPrice: item.total,
+        ...(result.stock[item.productId] ? { stockInfo: result.stock[item.productId] } : {}),
+      }))
 
       const paymentMethodLabel =
         saleData.paymentMethod === 'credit'
@@ -1054,11 +910,6 @@ export class SalesService {
         : `${paymentMethodLabel}: ${saleData.clientName} - Total: $${saleData.total.toLocaleString()}`
 
       // No bloquear la respuesta de la venta por el log
-      const creditDueDate =
-        saleData.paymentMethod === 'credit'
-          ? (saleData as Sale & { dueDate?: string }).dueDate || null
-          : null
-
       void AuthService.logActivity(currentUserId, logAction, 'sales', {
         description: logDescription,
         saleId: sale.id,
@@ -1069,7 +920,7 @@ export class SalesService {
         status: saleData.status,
         itemsCount: itemsWithStockInfo.length,
         items: itemsWithStockInfo,
-        dueDate: creditDueDate
+        dueDate: saleData.paymentMethod === 'credit' ? dueDate : null
       })
 
       const now = new Date().toISOString()

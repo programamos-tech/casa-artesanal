@@ -304,6 +304,8 @@ export default function NewSalePage() {
   const productSearchRef = useRef<HTMLDivElement>(null)
   const lastSearchTermRef = useRef<string>('')
   const isSubmittingRef = useRef(false)
+  /** Id de la venta en curso: reintentar lo mismo no duplica la factura. */
+  const saleRequestRef = useRef<{ content: string; id: string } | null>(null)
   // Cache de productos agregados a la venta para mantener su información de stock
   const [productsInSaleCache, setProductsInSaleCache] = useState<Map<string, Product>>(new Map())
   const productsInSaleCacheRef = useRef(productsInSaleCache)
@@ -941,12 +943,13 @@ export default function NewSalePage() {
         return
       }
 
-      const cashOk = await ensureCashReady('sale', {
-        allowPreviousDay: Boolean(editingDraftId),
-      })
-      if (!cashOk) {
-        isSubmittingRef.current = false
-        return
+      // En una venta nueva la caja se valida al guardar, en el mismo viaje
+      if (editingDraftId) {
+        const cashOk = await ensureCashReady('sale', { allowPreviousDay: true })
+        if (!cashOk) {
+          isSubmittingRef.current = false
+          return
+        }
       }
 
       // El vendedor es obligatorio al facturar
@@ -1055,7 +1058,11 @@ export default function NewSalePage() {
           router.replace('/sales?status=draft')
         }
       } else {
-        await createSale(saleData)
+        const content = JSON.stringify(saleData)
+        if (saleRequestRef.current?.content !== content) {
+          saleRequestRef.current = { content, id: crypto.randomUUID() }
+        }
+        await createSale(saleData, saleRequestRef.current.id)
         saved = true
         router.replace(isDraft ? '/sales?status=draft' : '/sales')
       }
