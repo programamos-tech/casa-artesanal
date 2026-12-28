@@ -13,6 +13,7 @@ import { ProtectedRoute } from "@/components/auth/protected-route";
 import { ConditionalLayout } from "@/components/layout/conditional-layout";
 import { MobileNavWrapper } from "@/components/ui/mobile-nav-wrapper";
 import { ToasterWrapper } from "@/components/ui/toaster-wrapper";
+import { AppUpdateNotice } from "@/components/layout/app-update-notice";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -76,6 +77,7 @@ export default function RootLayout({
                       </ConditionalLayout>
                       <MobileNavWrapper />
                       <ToasterWrapper />
+                      <AppUpdateNotice />
                     </WarrantyProvider>
                   </SalesProvider>
                 </CategoriesProvider>

@@ -76,6 +76,7 @@ import {
 import { syncSaleLinePricesForClient } from '@/lib/sale-line-pricing-sync'
 import { useSaleClientSearch } from '@/hooks/use-sale-client-search'
 import { useSaleCatalog } from '@/hooks/use-sale-catalog'
+import { useSafeRedirect } from '@/hooks/use-safe-redirect'
 import { CopIntegerInput } from '@/components/sales/cop-integer-input'
 import { useCashOperationGate } from '@/components/caja/cash-operation-gate-provider'
 import { isCashOperationBlockedError } from '@/lib/cash-operation-gate'
@@ -261,6 +262,7 @@ const SaleLineRow = memo(function SaleLineRow({ item, product, selectedClient, i
 
 export default function NewSalePage() {
   const router = useRouter()
+  const redirectAfterSave = useSafeRedirect()
   const searchParams = useSearchParams()
   const draftIdParam = searchParams.get('draft')
   const { clients, searchClients } = useClients()
@@ -310,6 +312,8 @@ export default function NewSalePage() {
   const [isCreating, setIsCreating] = useState(false)
   /** Qué botón está guardando: evita que ambos muestren loading a la vez */
   const [savingAction, setSavingAction] = useState<'draft' | 'finalize' | null>(null)
+  /** Ya quedó en la base de datos; solo falta cambiar de página */
+  const [isSaved, setIsSaved] = useState(false)
   const productRefs = useRef<(HTMLDivElement | null)[]>([])
   const productSearchRef = useRef<HTMLDivElement>(null)
   const lastSearchTermRef = useRef<string>('')
@@ -1064,10 +1068,12 @@ export default function NewSalePage() {
         if (!isDraft) {
           await finalizeDraftSale(editingDraftId)
           saved = true
-          router.replace(`/sales/${editingDraftId}`)
+          setIsSaved(true)
+          redirectAfterSave(`/sales/${editingDraftId}`)
         } else {
           saved = true
-          router.replace('/sales?status=draft')
+          setIsSaved(true)
+          redirectAfterSave('/sales?status=draft')
         }
       } else {
         const content = JSON.stringify(saleData)
@@ -1076,7 +1082,8 @@ export default function NewSalePage() {
         }
         await createSale(saleData, saleRequestRef.current.id)
         saved = true
-        router.replace(isDraft ? '/sales?status=draft' : '/sales')
+        setIsSaved(true)
+        redirectAfterSave(isDraft ? '/sales?status=draft' : '/sales')
       }
     } catch (error) {
       console.error('Error creating sale:', error)
@@ -1993,7 +2000,7 @@ export default function NewSalePage() {
                           {savingAction === 'finalize' ? (
                             <>
                               <div className="mr-2 h-5 w-5 animate-spin rounded-full border-2 border-white/40 border-t-white" />
-                              {editingDraftId ? 'Finalizando…' : 'Creando venta…'}
+                              {isSaved ? 'Venta guardada, abriendo…' : editingDraftId ? 'Finalizando…' : 'Creando venta…'}
                             </>
                           ) : (
                             <>
@@ -2016,7 +2023,7 @@ export default function NewSalePage() {
                           {savingAction === 'draft' ? (
                             <>
                               <div className="mr-2 h-5 w-5 animate-spin rounded-full border-2 border-zinc-950/30 border-t-zinc-950" />
-                              Guardando borrador…
+                              {isSaved ? 'Borrador guardado, abriendo…' : 'Guardando borrador…'}
                             </>
                           ) : (
                             <>
