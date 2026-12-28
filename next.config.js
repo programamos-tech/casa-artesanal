@@ -38,6 +38,11 @@ function supabaseStorageImagePatterns() {
 const catalogImagePatterns = supabaseStorageImagePatterns()
 
 const nextConfig = {
+  // Identifica cada publicación para avisar a las pestañas que quedaron con una versión anterior
+  env: {
+    NEXT_PUBLIC_APP_VERSION:
+      process.env.VERCEL_DEPLOYMENT_ID || process.env.VERCEL_GIT_COMMIT_SHA || '',
+  },
   typescript: {
     ignoreBuildErrors: true,
   },
