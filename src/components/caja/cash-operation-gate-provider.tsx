@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react'
 import { useRouter } from 'next/navigation'
+import { toast } from 'sonner'
 import { CashRequiredModal } from '@/components/caja/cash-required-modal'
 import {
   getCashOperationGate,
@@ -32,7 +33,9 @@ export function CashOperationGateProvider({ children }: { children: ReactNode })
   const [blocked, setBlocked] = useState<{
     status: Exclude<CashGateStatus, 'ok'>
     action: CashGateAction
+    options?: { allowPreviousDay?: boolean }
   } | null>(null)
+  const [retrying, setRetrying] = useState(false)
 
   const ensureCashReady = useCallback(
     async (action: CashGateAction, options?: { allowPreviousDay?: boolean }) => {
@@ -45,11 +48,22 @@ export function CashOperationGateProvider({ children }: { children: ReactNode })
         setBlocked(null)
         return true
       }
-      setBlocked({ status: gate.status, action })
+      setBlocked({ status: gate.status, action, options })
       return false
     },
     []
   )
+
+  const retry = async () => {
+    if (!blocked || retrying) return
+    setRetrying(true)
+    try {
+      const ok = await ensureCashReady(blocked.action, blocked.options)
+      if (ok) toast.success('Conexión recuperada: la caja está abierta. Ya puedes continuar.')
+    } finally {
+      setRetrying(false)
+    }
+  }
 
   const value = useMemo(() => ({ ensureCashReady }), [ensureCashReady])
 
@@ -60,7 +74,9 @@ export function CashOperationGateProvider({ children }: { children: ReactNode })
         isOpen={Boolean(blocked)}
         status={blocked?.status || 'must_open'}
         action={blocked?.action || 'sale'}
+        retrying={retrying}
         onDismiss={() => setBlocked(null)}
+        onRetry={() => void retry()}
         onGoToCaja={() => {
           setBlocked(null)
           router.push('/caja')

@@ -75,7 +75,7 @@ export async function POST(request: NextRequest) {
     if (gate.status !== 'ok') {
       return NextResponse.json(
         { error: getCashGateBody(gate.status, 'credit') },
-        { status: 400 }
+        { status: gate.status === 'unavailable' ? 503 : 400 }
       )
     }
 

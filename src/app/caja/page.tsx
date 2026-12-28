@@ -12,6 +12,7 @@ import {
   getCashRegisterStoreId,
   getCashSessionDifferenceView,
   isCashSessionFromPreviousDay,
+  isCashSessionLookupError,
 } from '@/lib/cash-sessions-service'
 import type { CashSession, CashSessionLiveSummary } from '@/types'
 import { OpenCashModal } from '@/components/caja/open-cash-modal'
@@ -89,6 +90,8 @@ export default function CajaPage() {
   const [history, setHistory] = useState<CashSession[]>([])
   const [live, setLive] = useState<CashSessionLiveSummary | null>(null)
   const [loading, setLoading] = useState(true)
+  // La consulta falló: no sabemos si la caja está abierta o cerrada.
+  const [lookupFailed, setLookupFailed] = useState(false)
   const [openModal, setOpenModal] = useState(false)
   const [dayModal, setDayModal] = useState(false)
   const [closing, setClosing] = useState(false)
@@ -113,6 +116,7 @@ export default function CajaPage() {
         CashSessionsService.getOpenSession(storeId),
         CashSessionsService.getSessions({ storeId, limit: 20 }),
       ])
+      setLookupFailed(false)
       setOpenSession(open)
       setHistory(sessions)
       if (open) {
@@ -122,7 +126,12 @@ export default function CajaPage() {
         setLive(null)
         setDayModal(false)
       }
-    } catch {
+    } catch (error) {
+      if (isCashSessionLookupError(error)) {
+        setLookupFailed(true)
+        toast.error(error.message)
+        return
+      }
       toast.error('No se pudo cargar la caja')
     } finally {
       setLoading(false)
@@ -193,7 +202,7 @@ export default function CajaPage() {
             <p className="mt-0.5 text-[13px] text-zinc-500 dark:text-white/50">Turno del día e historial de cierres.</p>
             {!loading ? (
               <p className="mt-2 inline-flex flex-wrap items-center gap-1.5 text-[13px] text-zinc-700 dark:text-white/80">
-                <StatusDot tone={openSession ? (sessionFromPreviousDay ? 'warning' : 'success') : 'neutral'} />
+                <StatusDot tone={openSession ? (sessionFromPreviousDay ? 'warning' : 'success') : lookupFailed ? 'warning' : 'neutral'} />
                 {openSession ? (
                   <>
                     {sessionFromPreviousDay ? 'Caja abierta desde ayer' : 'Caja abierta'}
@@ -201,6 +210,8 @@ export default function CajaPage() {
                       · {formatDateTimeCo(openSession.openedAt)} · {openSession.openedByName}
                     </span>
                   </>
+                ) : lookupFailed ? (
+                  'Sin conexión: no pudimos verificar la caja'
                 ) : (
                   'Caja cerrada'
                 )}
@@ -230,7 +241,13 @@ export default function CajaPage() {
                 Ver caja del día
               </button>
             )}
-            {!openSession && canOpen && (
+            {!openSession && lookupFailed && (
+              <button type="button" onClick={() => void load()} disabled={loading} className={detailPrimaryClass}>
+                <RefreshCw className={cn(loading && 'animate-spin')} strokeWidth={1.75} />
+                Reintentar
+              </button>
+            )}
+            {!openSession && !loading && !lookupFailed && canOpen && (
               <button type="button" onClick={() => setOpenModal(true)} className={detailPrimaryClass}>
                 <LockOpen strokeWidth={1.75} />
                 Abrir caja
@@ -245,6 +262,13 @@ export default function CajaPage() {
             <div className="flex flex-col items-center justify-center gap-3 py-16">
               <div className="h-8 w-8 animate-spin rounded-full border-2 border-zinc-200 border-t-zinc-600 dark:border-zinc-700 dark:border-t-zinc-300" />
               <p className="text-[13px] text-zinc-500 dark:text-white/50">Cargando caja…</p>
+            </div>
+          ) : lookupFailed && closedSessions.length === 0 ? (
+            <div className="casa-artesanal-card-surface rounded-xl border border-zinc-200 bg-white py-14 text-center dark:border-zinc-800 dark:bg-zinc-900/40">
+              <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">No pudimos cargar los cierres</p>
+              <p className="mx-auto mt-1 max-w-sm text-sm text-zinc-500 dark:text-zinc-400">
+                Revisa el internet y vuelve a intentar.
+              </p>
             </div>
           ) : closedSessions.length === 0 ? (
             <div className="casa-artesanal-card-surface rounded-xl border border-zinc-200 bg-white py-14 text-center dark:border-zinc-800 dark:bg-zinc-900/40">

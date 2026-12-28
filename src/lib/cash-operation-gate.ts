@@ -1,17 +1,21 @@
 import type { CashSession } from '@/types'
 import {
+  CashSessionLookupError,
   CashSessionsService,
   getCashRegisterStoreId,
   isCashSessionFromPreviousDay,
+  isCashSessionLookupError,
 } from '@/lib/cash-sessions-service'
 
 export type CashGateAction = 'sale' | 'credit' | 'payment' | 'expense' | 'supplier'
-export type CashGateStatus = 'ok' | 'must_close' | 'must_open'
+export type CashGateStatus = 'ok' | 'must_close' | 'must_open' | 'unavailable'
 
 export type CashOperationGate =
   | { status: 'ok'; session: CashSession }
   | { status: 'must_close'; session: CashSession }
   | { status: 'must_open'; session: null }
+  /** No se pudo consultar: no sabemos si la caja está abierta o cerrada. */
+  | { status: 'unavailable'; session: null }
 
 const ACTION_LABEL: Record<CashGateAction, string> = {
   sale: 'facturar',
@@ -44,6 +48,7 @@ export function getCashGateActionLabel(action: CashGateAction): string {
 }
 
 export function getCashGateTitle(status: Exclude<CashGateStatus, 'ok'>): string {
+  if (status === 'unavailable') return 'Sin conexión'
   return status === 'must_close' ? 'Cierra la caja de ayer' : 'Abre caja primero'
 }
 
@@ -52,6 +57,9 @@ export function getCashGateBody(
   action: CashGateAction
 ): string {
   const verb = ACTION_LABEL[action]
+  if (status === 'unavailable') {
+    return `No pudimos verificar la caja, por eso no puedes ${verb} todavía.`
+  }
   if (status === 'must_close') {
     return `No puedes ${verb} hasta que cierres la caja. El turno de ayer sigue abierto.`
   }
@@ -61,9 +69,15 @@ export function getCashGateBody(
 export async function getCashOperationGate(
   storeId?: string | null
 ): Promise<CashOperationGate> {
-  const session = await CashSessionsService.getOpenSession(
-    storeId || getCashRegisterStoreId()
-  )
+  let session: CashSession | null
+  try {
+    session = await CashSessionsService.getOpenSession(
+      storeId || getCashRegisterStoreId()
+    )
+  } catch (error) {
+    if (!isCashSessionLookupError(error)) throw error
+    return { status: 'unavailable', session: null }
+  }
   if (!session) {
     return { status: 'must_open', session: null }
   }
@@ -83,5 +97,7 @@ export async function assertCashReadyForOperation(
   if (gate.status === 'must_close' && options?.allowPreviousDay && gate.session) {
     return gate.session
   }
+  // Error propio (no "bloqueado"): quien llama muestra que falló y no se guardó nada.
+  if (gate.status === 'unavailable') throw new CashSessionLookupError()
   throw new CashOperationBlockedError(gate.status, action)
 }

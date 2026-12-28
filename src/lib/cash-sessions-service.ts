@@ -13,6 +13,22 @@ const MAIN_STORE_ID = '00000000-0000-0000-0000-000000000001'
 
 const BOGOTA_TZ = 'America/Bogota'
 
+const OPEN_SESSION_ATTEMPTS = 3
+const OPEN_SESSION_TIMEOUT_MS = 3000
+const OPEN_SESSION_RETRY_MS = 400
+
+/** No se pudo consultar la caja (red caída, tiempo agotado…). No significa que esté cerrada. */
+export class CashSessionLookupError extends Error {
+  constructor() {
+    super('Sin conexión: no pudimos verificar la caja. Revisa el internet y vuelve a intentar.')
+    this.name = 'CashSessionLookupError'
+  }
+}
+
+export function isCashSessionLookupError(error: unknown): error is CashSessionLookupError {
+  return error instanceof CashSessionLookupError
+}
+
 export function getCashRegisterStoreId(): string {
   return getCurrentUserStoreId() || MAIN_STORE_ID
 }
@@ -244,20 +260,36 @@ function applySalesStoreFilter<T extends { or: Function; eq: Function }>(query: 
 }
 
 export class CashSessionsService {
+  /**
+   * `null` solo cuando la consulta respondió y no hay caja abierta.
+   * Si no se pudo consultar, reintenta y luego lanza CashSessionLookupError.
+   */
   static async getOpenSession(storeId?: string | null): Promise<CashSession | null> {
     const sid = storeId || getCashRegisterStoreId()
-    const { data, error } = await supabaseAdmin
-      .from('cash_sessions')
-      .select('*')
-      .eq('store_id', sid)
-      .eq('status', 'open')
-      .maybeSingle()
 
-    if (error) {
-      console.error('Error getOpenSession:', error)
-      return null
+    for (let attempt = 1; attempt <= OPEN_SESSION_ATTEMPTS; attempt++) {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), OPEN_SESSION_TIMEOUT_MS)
+      try {
+        const { data, error } = await supabaseAdmin
+          .from('cash_sessions')
+          .select('*')
+          .eq('store_id', sid)
+          .eq('status', 'open')
+          .abortSignal(controller.signal)
+          .maybeSingle()
+
+        if (!error) return data ? mapRow(data) : null
+        console.error(`Error getOpenSession (intento ${attempt}):`, error)
+      } finally {
+        clearTimeout(timer)
+      }
+      if (attempt < OPEN_SESSION_ATTEMPTS) {
+        await new Promise((resolve) => setTimeout(resolve, OPEN_SESSION_RETRY_MS * attempt))
+      }
     }
-    return data ? mapRow(data) : null
+
+    throw new CashSessionLookupError()
   }
 
   static async hasOpenSession(storeId?: string | null): Promise<boolean> {
@@ -445,7 +477,13 @@ export class CashSessionsService {
     const sid = input.storeId || getCashRegisterStoreId()
     const openingCash = Math.max(0, Math.round(Number(input.openingCash) || 0))
 
-    const existing = await this.getOpenSession(sid)
+    let existing: CashSession | null
+    try {
+      existing = await this.getOpenSession(sid)
+    } catch (error) {
+      if (!isCashSessionLookupError(error)) throw error
+      return { success: false, error: error.message }
+    }
     if (existing) {
       return { success: false, error: 'Ya hay una caja abierta en esta tienda. Ciérrala antes de abrir otra.' }
     }

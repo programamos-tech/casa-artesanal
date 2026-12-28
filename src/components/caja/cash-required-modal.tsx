@@ -1,6 +1,6 @@
 'use client'
 
-import { Lock, LockOpen, X } from 'lucide-react'
+import { Lock, LockOpen, RefreshCw, X } from 'lucide-react'
 import {
   modalBodyClass,
   modalCloseButtonClass,
@@ -27,6 +27,8 @@ interface CashRequiredModalProps {
   action: CashGateAction
   onDismiss: () => void
   onGoToCaja: () => void
+  onRetry: () => void
+  retrying: boolean
 }
 
 export function CashRequiredModal({
@@ -35,10 +37,13 @@ export function CashRequiredModal({
   action,
   onDismiss,
   onGoToCaja,
+  onRetry,
+  retrying,
 }: CashRequiredModalProps) {
   if (!isOpen) return null
 
   const isClose = status === 'must_close'
+  const isUnavailable = status === 'unavailable'
 
   return (
     <div className={cn(modalOverlayClass, 'z-[110]')} role="presentation">
@@ -55,8 +60,12 @@ export function CashRequiredModal({
               {getCashGateTitle(status)}
             </h2>
             <p className="mt-1 flex items-center gap-1.5 text-[13px] text-zinc-500 dark:text-white/50">
-              <StatusDot tone={isClose ? 'warning' : 'neutral'} />
-              {isClose ? 'Turno de ayer sin cerrar' : 'Caja cerrada'}
+              <StatusDot tone={isClose || isUnavailable ? 'warning' : 'neutral'} />
+              {isUnavailable
+                ? 'Caja sin verificar'
+                : isClose
+                  ? 'Turno de ayer sin cerrar'
+                  : 'Caja cerrada'}
             </p>
           </div>
           <button type="button" className={modalCloseButtonClass} onClick={onDismiss} aria-label="Cerrar">
@@ -69,9 +78,11 @@ export function CashRequiredModal({
             {getCashGateBody(status, action)}
           </p>
           <p className="mt-2 text-[13px] text-zinc-500 dark:text-white/50">
-            {isClose
-              ? 'Cierra el turno de ayer en Caja. Después abre la caja de hoy para seguir.'
-              : 'Abre la caja del día y luego vuelve a intentar.'}
+            {isUnavailable
+              ? 'Esto no quiere decir que la caja esté cerrada. Revisa el internet y vuelve a intentar.'
+              : isClose
+                ? 'Cierra el turno de ayer en Caja. Después abre la caja de hoy para seguir.'
+                : 'Abre la caja del día y luego vuelve a intentar.'}
           </p>
         </div>
 
@@ -79,10 +90,22 @@ export function CashRequiredModal({
           <button type="button" className={modalSecondaryButtonClass} onClick={onDismiss}>
             Cancelar
           </button>
-          <button type="button" className={modalPrimaryButtonClass} onClick={onGoToCaja}>
-            {isClose ? <Lock className="h-3.5 w-3.5" strokeWidth={1.75} /> : <LockOpen className="h-3.5 w-3.5" strokeWidth={1.75} />}
-            {isClose ? 'Ir a cerrar caja' : 'Ir a abrir caja'}
-          </button>
+          {isUnavailable ? (
+            <button
+              type="button"
+              className={modalPrimaryButtonClass}
+              onClick={onRetry}
+              disabled={retrying}
+            >
+              <RefreshCw className={cn('h-3.5 w-3.5', retrying && 'animate-spin')} strokeWidth={1.75} />
+              {retrying ? 'Verificando…' : 'Reintentar'}
+            </button>
+          ) : (
+            <button type="button" className={modalPrimaryButtonClass} onClick={onGoToCaja}>
+              {isClose ? <Lock className="h-3.5 w-3.5" strokeWidth={1.75} /> : <LockOpen className="h-3.5 w-3.5" strokeWidth={1.75} />}
+              {isClose ? 'Ir a cerrar caja' : 'Ir a abrir caja'}
+            </button>
+          )}
         </div>
       </div>
     </div>
