@@ -94,7 +94,10 @@ export function SalesTable({
   }, [initialStatusFilter])
   useEffect(() => {
     const loadCredits = async () => {
-      const creditSales = sales.filter((sale) => sale.paymentMethod === 'credit' && sale.id)
+      // Las ventas de la lista ya traen su crédito; solo se consultan las recién creadas o editadas.
+      const creditSales = sales.filter(
+        (sale) => sale.paymentMethod === 'credit' && sale.id && sale.listCredit === undefined
+      )
       const creditsToLoad: Record<string, Credit> = {}
 
       await Promise.all(
@@ -128,9 +131,10 @@ export function SalesTable({
   useEffect(() => {
     let cancelled = false
     const loadTransfers = async () => {
-      if (sales.length === 0) return
+      const pendingIds = sales.filter((s) => s.listTransfer === undefined).map((s) => s.id)
+      if (pendingIds.length === 0) return
       try {
-        const map = await StoreStockTransferService.getTransfersBySaleIds(sales.map((s) => s.id))
+        const map = await StoreStockTransferService.getTransfersBySaleIds(pendingIds)
         if (!cancelled && Object.keys(map).length > 0) {
           setTransfers((prev) => ({ ...prev, ...map }))
         }
@@ -145,7 +149,7 @@ export function SalesTable({
   }, [sales])
 
   // Función helper para generar ID del crédito
-  const getCreditId = (credit: Credit): string => {
+  const getCreditId = (credit: Pick<Credit, 'id' | 'clientName'>): string => {
     const clientInitials = credit.clientName
       .split(' ')
       .map(word => word.charAt(0).toUpperCase())
@@ -158,7 +162,7 @@ export function SalesTable({
   }
 
   // Función helper para generar ID de la transferencia
-  const getTransferId = (transfer: StoreStockTransfer): string => {
+  const getTransferId = (transfer: Pick<StoreStockTransfer, 'id' | 'transferNumber'>): string => {
     if (transfer.transferNumber) {
       return transfer.transferNumber.replace('TRF-', '')
     }
@@ -166,11 +170,9 @@ export function SalesTable({
     return transfer.id.substring(transfer.id.length - 8).toUpperCase()
   }
 
-  // Verificar si una venta es de transferencia entre tiendas
-  // Solo es true si hay una transferencia de stock asociada cargada
-  const isTransferSale = (sale: Sale): boolean => {
-    return !!transfers[sale.id]
-  }
+  // Traslado y crédito: primero lo que trae la lista; si no, lo consultado aparte.
+  const transferOf = (sale: Sale) => sale.listTransfer ?? transfers[sale.id]
+  const creditOf = (sale: Sale) => sale.listCredit ?? credits[sale.id]
 
   // Efecto para manejar la búsqueda
   useEffect(() => {
@@ -504,14 +506,14 @@ export function SalesTable({
                             <span className="font-mono text-xs font-semibold text-zinc-600 dark:text-zinc-400">
                               {generateInvoiceNumber(sale)}
                             </span>
-                            {sale.paymentMethod === 'credit' && credits[sale.id] && (
+                            {sale.paymentMethod === 'credit' && creditOf(sale) && (
                               <span className="text-xs font-mono text-zinc-500 dark:text-zinc-400">
-                                Crédito #{getCreditId(credits[sale.id])}
+                                Crédito #{getCreditId(creditOf(sale)!)}
                               </span>
                             )}
-                            {isTransferSale(sale) && transfers[sale.id] && (
+                            {transferOf(sale) && (
                               <span className="text-xs font-mono text-zinc-500 dark:text-zinc-400">
-                                TRF {transfers[sale.id].transferNumber || `#${getTransferId(transfers[sale.id])}`}
+                                TRF {transferOf(sale)!.transferNumber || `#${getTransferId(transferOf(sale)!)}`}
                               </span>
                             )}
                           </div>
@@ -586,14 +588,14 @@ export function SalesTable({
                             <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-medium text-zinc-900 dark:text-zinc-100">
                               <div className="flex flex-col gap-0.5">
                                 <span>{generateInvoiceNumber(sale)}</span>
-                                {sale.paymentMethod === 'credit' && credits[sale.id] && (
+                                {sale.paymentMethod === 'credit' && creditOf(sale) && (
                                   <span className="text-[11px] font-normal text-zinc-500">
-                                    Crédito #{getCreditId(credits[sale.id])}
+                                    Crédito #{getCreditId(creditOf(sale)!)}
                                   </span>
                                 )}
-                                {isTransferSale(sale) && transfers[sale.id] && (
+                                {transferOf(sale) && (
                                   <span className="text-[11px] font-normal text-zinc-500">
-                                    TRF {transfers[sale.id].transferNumber || `#${getTransferId(transfers[sale.id])}`}
+                                    TRF {transferOf(sale)!.transferNumber || `#${getTransferId(transferOf(sale)!)}`}
                                   </span>
                                 )}
                               </div>

@@ -1,8 +1,9 @@
 'use client'
 
-import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react'
+import { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react'
 import { Sale } from '@/types'
 import { SalesService, SALES_PAGE_SIZE, SalesListOptions } from '@/lib/sales-service'
+import { getCurrentUser } from '@/lib/store-helper'
 import { useAuth } from './auth-context'
 import { useProducts } from './products-context'
 
@@ -51,16 +52,20 @@ export function SalesProvider({ children }: { children: ReactNode }) {
   const [dateRange, setDateRangeState] = useState<SalesDateRange>(emptyDateRange)
   const { user: currentUser } = useAuth()
   const { refreshProducts, returnStockFromSale } = useProducts()
+  const lastFetchRef = useRef(0)
 
   const fetchSales = useCallback(async (
     page: number = 1,
     append: boolean = false,
     activeRange: SalesDateRange = dateRange
   ) => {
+    // Si se pide otra página o rango antes de que responda, solo cuenta la última petición.
+    const fetchId = ++lastFetchRef.current
     try {
       setLoading(true)
       const result = await SalesService.getAllSales(page, SALES_PAGE_SIZE, toListOptions(activeRange))
-      
+      if (fetchId !== lastFetchRef.current) return
+
       if (append) {
         setSales(prev => [...prev, ...result.sales])
       } else {
@@ -73,13 +78,18 @@ export function SalesProvider({ children }: { children: ReactNode }) {
     } catch (error) {
       // Error silencioso en producción
     } finally {
-      setLoading(false)
+      if (fetchId === lastFetchRef.current) setLoading(false)
     }
-  }, [currentUser?.storeId, dateRange])
+  }, [dateRange])
 
+  // Con la sesión guardada se empieza a cargar sin esperar a que se verifique; al verificarse la
+  // clave no cambia y no se repite. Solo se recarga si cambia el usuario, la tienda o el rango.
+  const sessionUser = currentUser ?? getCurrentUser()
+  const sessionKey = sessionUser?.id ? `${sessionUser.id}:${sessionUser.storeId ?? ''}` : null
   useEffect(() => {
-    fetchSales()
-  }, [fetchSales, currentUser?.storeId])
+    if (!sessionKey) return
+    void fetchSales()
+  }, [fetchSales, sessionKey])
 
   const createSale = async (saleData: Omit<Sale, 'id' | 'createdAt'>, requestId?: string) => {
     if (!currentUser?.id) {
@@ -200,12 +210,10 @@ export function SalesProvider({ children }: { children: ReactNode }) {
 
   const setDateRange = async (range: SalesDateRange) => {
     setDateRangeState(range)
-    await fetchSales(1, false, range)
   }
 
   const clearDateRange = async () => {
     setDateRangeState(emptyDateRange)
-    await fetchSales(1, false, emptyDateRange)
   }
 
   return (

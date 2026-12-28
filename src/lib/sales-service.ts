@@ -39,19 +39,68 @@ export function parseSalesDateInput(value: string): Date | null {
   return date
 }
 
+/** Rango de días completos en hora local, sin importar el orden en que lleguen las fechas. */
+function resolveCreatedAtRange(rangeStart?: Date, rangeEnd?: Date): { start: Date; end: Date } | null {
+  if (!rangeStart && !rangeEnd) return null
+  const rawA = rangeStart ?? rangeEnd!
+  const rawB = rangeEnd ?? rangeStart!
+  const a = rawA <= rawB ? rawA : rawB
+  const b = rawB >= rawA ? rawB : rawA
+  return { start: getLocalDayRange(a).start, end: getLocalDayRange(b).end }
+}
+
+/** Fila de `get_sales_page`: columnas de `sales` más sus detalles. */
+type SalesPageRow = {
+  id: string
+  client_id: string
+  client_name: string
+  total: number
+  subtotal: number
+  tax: number
+  transport_price: number | null
+  discount: number
+  discount_type: Sale['discountType'] | null
+  status: Sale['status']
+  payment_method: Sale['paymentMethod']
+  invoice_number: string | null
+  seller_id: string | null
+  seller_name: string | null
+  seller_email: string | null
+  store_id: string | null
+  notes: string | null
+  created_at: string
+  cancellation_reason: string | null
+  sale_items: {
+    id: string
+    product_id: string
+    product_name: string
+    product_reference_code: string
+    quantity: number
+    unit_price: number
+    discount: number | null
+    discount_type: SaleItem['discountType'] | null
+    total: number
+  }[]
+  sale_payments: {
+    id: string
+    sale_id: string
+    payment_type: SalePayment['paymentType']
+    amount: number
+    created_at: string
+  }[]
+  credit: { id: string; client_name: string; status: Sale['creditStatus'] } | null
+  transfer: { id: string; transfer_number: string | null } | null
+  transfer_lookup: boolean
+}
+
 function applyCreatedAtRangeFilter<T extends { gte: (col: string, v: string) => T; lte: (col: string, v: string) => T }>(
   query: T,
   rangeStart?: Date,
   rangeEnd?: Date
 ): T {
-  if (!rangeStart && !rangeEnd) return query
-  const rawA = rangeStart ?? rangeEnd!
-  const rawB = rangeEnd ?? rangeStart!
-  const a = rawA <= rawB ? rawA : rawB
-  const b = rawB >= rawA ? rawB : rawA
-  const { start } = getLocalDayRange(a)
-  const { end } = getLocalDayRange(b)
-  return query.gte('created_at', start.toISOString()).lte('created_at', end.toISOString())
+  const range = resolveCreatedAtRange(rangeStart, rangeEnd)
+  if (!range) return query
+  return query.gte('created_at', range.start.toISOString()).lte('created_at', range.end.toISOString())
 }
 
 export class SalesService {
@@ -112,198 +161,73 @@ export class SalesService {
     limit: number = SALES_PAGE_SIZE,
     options?: SalesListOptions
   ): Promise<{ sales: Sale[], total: number, hasMore: boolean }> {
-    try {
-      const offset = (page - 1) * limit
-      const user = getCurrentUser()
-      const storeId = getCurrentUserStoreId()
-      const MAIN_STORE_ID = '00000000-0000-0000-0000-000000000001'
+    const offset = (page - 1) * limit
+    const range = resolveCreatedAtRange(options?.dateRangeStart, options?.dateRangeEnd)
 
-      // Obtener el total de ventas
-      let countQuery = supabase
-        .from('sales')
-        .select('*', { count: 'exact', head: true })
+    // Un solo viaje: total, ventas con ítems y pagos, crédito y traslado asociados.
+    const { data, error } = await supabase.rpc('get_sales_page', {
+      p_store_id: getCurrentUserStoreId(),
+      p_limit: limit,
+      p_offset: offset,
+      p_from: range?.start.toISOString() ?? null,
+      p_to: range?.end.toISOString() ?? null,
+    })
 
-      // Filtrar por store_id:
-      // - Si storeId es null o MAIN_STORE_ID, solo mostrar ventas de la tienda principal (store_id = MAIN_STORE_ID o null)
-      // - Si storeId es una microtienda, solo mostrar ventas de esa microtienda
-      if (!storeId || storeId === MAIN_STORE_ID) {
-        // Tienda principal: solo ventas de la tienda principal (store_id = MAIN_STORE_ID o null)
-        countQuery = countQuery.or(`store_id.is.null,store_id.eq.${MAIN_STORE_ID}`)
-      } else {
-        // Microtienda: solo ventas de esa microtienda
-        countQuery = countQuery.eq('store_id', storeId)
-      }
+    if (error) throw error
 
-      countQuery = applyCreatedAtRangeFilter(countQuery, options?.dateRangeStart, options?.dateRangeEnd)
+    const total = Number(data?.total) || 0
+    const sales: Sale[] = ((data?.sales || []) as SalesPageRow[]).map((sale) => ({
+      id: sale.id,
+      clientId: sale.client_id,
+      clientName: sale.client_name,
+      total: sale.total,
+      subtotal: sale.subtotal,
+      tax: sale.tax,
+      transportPrice: readTransportPrice(sale),
+      discount: sale.discount,
+      discountType: sale.discount_type || 'amount',
+      status: sale.status,
+      paymentMethod: sale.payment_method,
+      payments: sale.sale_payments.map((payment) => ({
+        id: payment.id,
+        saleId: payment.sale_id,
+        paymentType: payment.payment_type,
+        amount: payment.amount,
+        createdAt: payment.created_at,
+        updatedAt: payment.created_at,
+      })),
+      invoiceNumber: sale.invoice_number ?? undefined,
+      sellerId: sale.seller_id ?? undefined,
+      sellerName: sale.seller_name ?? undefined,
+      sellerEmail: sale.seller_email ?? undefined,
+      storeId: sale.store_id || undefined,
+      notes: sale.notes || undefined,
+      createdAt: sale.created_at,
+      items: sale.sale_items.map((item) => ({
+        id: item.id,
+        productId: item.product_id,
+        productName: item.product_name,
+        productReferenceCode: item.product_reference_code,
+        quantity: item.quantity,
+        unitPrice: item.unit_price,
+        discount: item.discount || 0,
+        discountType: item.discount_type || 'amount',
+        tax: 0,
+        total: item.total,
+      })),
+      creditStatus: sale.credit?.status,
+      cancellationReason: sale.cancellation_reason || undefined,
+      listCredit: sale.credit
+        ? { id: sale.credit.id, clientName: sale.credit.client_name }
+        : null,
+      listTransfer: sale.transfer
+        ? { id: sale.transfer.id, transferNumber: sale.transfer.transfer_number ?? undefined }
+        : sale.transfer_lookup
+          ? undefined
+          : null,
+    }))
 
-      const { count, error: countError } = await countQuery
-
-      if (countError) {
-        // Error silencioso en producción
-        throw countError
-      }
-
-      // Obtener las ventas paginadas con los códigos de referencia y pagos mixtos
-      let dataQuery = supabase
-        .from('sales')
-        .select(`
-          *,
-          sale_items (
-            id,
-            product_id,
-            product_name,
-            product_reference_code,
-            quantity,
-            unit_price,
-            discount,
-            discount_type,
-            total
-          ),
-          sale_payments (
-            id,
-            sale_id,
-            payment_type,
-            amount,
-            created_at
-          )
-        `)
-
-      // Filtrar por store_id:
-      // - Si storeId es null o MAIN_STORE_ID, solo mostrar ventas de la tienda principal (store_id = MAIN_STORE_ID o null)
-      // - Si storeId es una microtienda, solo mostrar ventas de esa microtienda
-      if (!storeId || storeId === MAIN_STORE_ID) {
-        // Tienda principal: solo ventas de la tienda principal (store_id = MAIN_STORE_ID o null)
-        dataQuery = dataQuery.or(`store_id.is.null,store_id.eq.${MAIN_STORE_ID}`)
-      } else {
-        // Microtienda: solo ventas de esa microtienda
-        dataQuery = dataQuery.eq('store_id', storeId)
-      }
-
-      dataQuery = applyCreatedAtRangeFilter(dataQuery, options?.dateRangeStart, options?.dateRangeEnd)
-
-      const { data, error } = await dataQuery
-        .order('updated_at', { ascending: false })
-        .order('created_at', { ascending: false })
-        .range(offset, offset + limit - 1)
-
-      if (error) {
-        throw error
-      }
-
-      const productIdsNeedingRef = new Set<string>()
-      for (const sale of data || []) {
-        for (const item of sale.sale_items || []) {
-          if (!item.product_reference_code || item.product_reference_code === 'N/A' || item.product_reference_code === null) {
-            productIdsNeedingRef.add(item.product_id)
-          }
-        }
-      }
-
-      const productRefsMap = new Map<string, string>()
-      if (productIdsNeedingRef.size > 0) {
-        const { data: productsData } = await supabase
-          .from('products')
-          .select('id, reference')
-          .in('id', Array.from(productIdsNeedingRef))
-        if (productsData) {
-          for (const p of productsData) {
-            productRefsMap.set(p.id, p.reference || 'N/A')
-          }
-        }
-      }
-
-      const creditSaleIds: string[] = []
-      for (const sale of data || []) {
-        if (sale.payment_method === 'credit' && sale.id) {
-          creditSaleIds.push(sale.id)
-        }
-      }
-
-      const creditStatusMap = new Map<string, string>()
-      if (creditSaleIds.length > 0) {
-        let creditQuery = supabase
-          .from('credits')
-          .select('sale_id, status')
-          .in('sale_id', creditSaleIds)
-        if (!storeId || storeId === MAIN_STORE_ID) {
-          creditQuery = creditQuery.or(`store_id.is.null,store_id.eq.${MAIN_STORE_ID}`)
-        } else {
-          creditQuery = creditQuery.eq('store_id', storeId)
-        }
-        const { data: creditsData } = await creditQuery
-        if (creditsData) {
-          for (const c of creditsData) {
-            if (c.sale_id) creditStatusMap.set(c.sale_id, c.status)
-          }
-        }
-      }
-
-      const sales = (data || []).map((sale) => {
-        const itemsWithReferences = (sale.sale_items || []).map((item: any) => {
-          let productReference = item.product_reference_code
-          if (!productReference || productReference === 'N/A' || productReference === null) {
-            productReference = productRefsMap.get(item.product_id) || 'N/A'
-          }
-          return {
-            id: item.id,
-            productId: item.product_id,
-            productName: item.product_name,
-            productReferenceCode: productReference,
-            quantity: item.quantity,
-            unitPrice: item.unit_price,
-            discount: item.discount || 0,
-            discountType: item.discount_type || 'amount',
-            tax: item.tax || 0,
-            total: item.total
-          }
-        })
-
-        const creditStatus = sale.payment_method === 'credit'
-          ? creditStatusMap.get(sale.id) || null
-          : null
-
-        return {
-          id: sale.id,
-          clientId: sale.client_id,
-          clientName: sale.client_name,
-          total: sale.total,
-          subtotal: sale.subtotal,
-          tax: sale.tax,
-          transportPrice: readTransportPrice(sale),
-          discount: sale.discount,
-          discountType: sale.discount_type || 'amount',
-          status: sale.status,
-          paymentMethod: sale.payment_method,
-          payments: sale.sale_payments?.map((payment: any) => ({
-            id: payment.id,
-            saleId: payment.sale_id,
-            paymentType: payment.payment_type,
-            amount: payment.amount,
-            createdAt: payment.created_at,
-            updatedAt: payment.updated_at || payment.created_at
-          })) || [],
-          invoiceNumber: sale.invoice_number,
-          sellerId: sale.seller_id,
-          sellerName: sale.seller_name,
-          sellerEmail: sale.seller_email,
-          storeId: sale.store_id || undefined,
-          notes: sale.notes || undefined,
-          createdAt: sale.created_at,
-          items: itemsWithReferences,
-          creditStatus: creditStatus,
-          cancellationReason: sale.cancellation_reason || undefined
-        }
-      })
-
-      return {
-        sales,
-        total: count || 0,
-        hasMore: (offset + limit) < (count || 0)
-      }
-    } catch (error) {
-      // Error silencioso en producción
-      throw error
-    }
+    return { sales, total, hasMore: offset + limit < total }
   }
 
   // Método optimizado para dashboard con filtrado por fecha

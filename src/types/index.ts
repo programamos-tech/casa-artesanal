@@ -286,6 +286,10 @@ export interface Sale {
   items: SaleItem[]
   creditStatus?: 'pending' | 'partial' | 'completed' | 'overdue' | 'cancelled' // Estado del crédito asociado (solo para ventas a crédito)
   cancellationReason?: string // Motivo de cancelación si la venta fue anulada
+  /** Crédito para la lista de ventas. null = no tiene; undefined = no consultado. */
+  listCredit?: { id: string; clientName: string } | null
+  /** Traslado para la lista de ventas. null = no tiene; undefined = no consultado. */
+  listTransfer?: { id: string; transferNumber?: string } | null
 }
 
 export interface SaleItem {
