@@ -2,10 +2,21 @@ import { PaymentRecord, Sale } from '@/types'
 import { StoresService } from '@/lib/stores-service'
 import { getCurrentUserStoreId } from '@/lib/store-helper'
 
+/** Marco oculto para imprimir sin ventana emergente (el navegador la bloquea si no viene de un clic). */
+function createPrintFrame(): HTMLIFrameElement {
+  const frame = document.createElement('iframe')
+  frame.setAttribute('aria-hidden', 'true')
+  frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden'
+  document.body.appendChild(frame)
+  return frame
+}
+
 /**
  * Abre el diálogo de impresión con el ticket HTML de la factura (misma lógica que la lista de ventas).
+ * `auto`: se llama sola al terminar la venta, sin clic en Imprimir.
  */
-export async function printSaleTicket(sale: Sale): Promise<void> {
+export async function printSaleTicket(sale: Sale, options?: { auto?: boolean }): Promise<void> {
+  let frame: HTMLIFrameElement | null = null
   try {
   const MAIN_STORE_ID = '00000000-0000-0000-0000-000000000001'
   const storeIdForTicket = sale.storeId || getCurrentUserStoreId()
@@ -49,7 +60,10 @@ export async function printSaleTicket(sale: Sale): Promise<void> {
     createdAt: sale.createdAt
   }
 
-  const printWindow = window.open('', '_blank', 'width=400,height=600,scrollbars=yes,resizable=yes')
+  if (options?.auto) frame = createPrintFrame()
+  const printWindow = frame
+    ? frame.contentWindow
+    : window.open('', '_blank', 'width=400,height=600,scrollbars=yes,resizable=yes')
   if (!printWindow) {
     alert('No se pudo abrir la ventana de impresión. Verifica que los pop-ups estén habilitados.')
     return
@@ -627,6 +641,19 @@ export async function printSaleTicket(sale: Sale): Promise<void> {
   printWindow.document.write(invoiceHTML)
   printWindow.document.close()
 
+  if (frame) {
+    const printFrame = frame
+    const print = () =>
+      setTimeout(() => {
+        printWindow.addEventListener('afterprint', () => setTimeout(() => printFrame.remove(), 1000), { once: true })
+        printWindow.focus()
+        printWindow.print()
+      }, 500)
+    if (printWindow.document.readyState === 'complete') print()
+    else printWindow.addEventListener('load', print, { once: true })
+    return
+  }
+
   printWindow.onload = () => {
     setTimeout(() => {
       printWindow.print()
@@ -634,6 +661,11 @@ export async function printSaleTicket(sale: Sale): Promise<void> {
     }, 500)
   }
   } catch {
-    alert('Error al generar la factura. Intenta nuevamente.')
+    frame?.remove()
+    alert(
+      options?.auto
+        ? 'La venta quedó guardada, pero no se pudo imprimir. Imprímela desde la lista de ventas.'
+        : 'Error al generar la factura. Intenta nuevamente.'
+    )
   }
 }

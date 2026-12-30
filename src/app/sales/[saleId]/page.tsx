@@ -60,7 +60,8 @@ export default function SaleDetailPage() {
   }
 
   const handleFinalizeDraft = async (id: string) => {
-    await finalizeDraftSale(id)
+    const finalizedSale = await finalizeDraftSale(id)
+    void printSaleTicket(finalizedSale, { auto: true })
     await load()
   }
 

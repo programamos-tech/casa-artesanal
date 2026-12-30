@@ -65,6 +65,7 @@ import {
   type MixedPaymentType,
 } from '@/lib/mixed-payments'
 import { getProductAcquisitionCost } from '@/lib/sale-acquisition-cost'
+import { printSaleTicket } from '@/lib/sales-print-ticket'
 import { SaleLineDiscountFields } from '@/components/sales/sale-line-discount-fields'
 import { SaleLinePriceInput } from '@/components/sales/sale-line-price-input'
 import { SaleLinePricingAlerts } from '@/components/sales/sale-line-pricing-alerts'
@@ -1062,8 +1063,9 @@ export default function NewSalePage() {
         // Guardar contenido del borrador; si se factura, luego finalizar (descuenta stock)
         await updateSale(editingDraftId, { ...saleData, status: 'draft' })
         if (!isDraft) {
-          await finalizeDraftSale(editingDraftId)
+          const finalizedSale = await finalizeDraftSale(editingDraftId)
           saved = true
+          void printSaleTicket(finalizedSale, { auto: true })
           router.replace(`/sales/${editingDraftId}`)
         } else {
           saved = true
@@ -1074,8 +1076,9 @@ export default function NewSalePage() {
         if (saleRequestRef.current?.content !== content) {
           saleRequestRef.current = { content, id: crypto.randomUUID() }
         }
-        await createSale(saleData, saleRequestRef.current.id)
+        const newSale = await createSale(saleData, saleRequestRef.current.id)
         saved = true
+        if (!isDraft) void printSaleTicket(newSale, { auto: true })
         router.replace(isDraft ? '/sales?status=draft' : '/sales')
       }
     } catch (error) {

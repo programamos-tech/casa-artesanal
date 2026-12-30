@@ -26,11 +26,11 @@ interface SalesContextType {
   currentPage: number
   totalSales: number
   hasMore: boolean
-  createSale: (saleData: Omit<Sale, 'id' | 'createdAt'>, requestId?: string) => Promise<void>
+  createSale: (saleData: Omit<Sale, 'id' | 'createdAt'>, requestId?: string) => Promise<Sale>
   updateSale: (id: string, saleData: Partial<Sale>) => Promise<void>
   deleteSale: (id: string) => Promise<void>
   cancelSale: (id: string, reason: string) => Promise<{ success: boolean, totalRefund?: number }>
-  finalizeDraftSale: (id: string) => Promise<void>
+  finalizeDraftSale: (id: string) => Promise<Sale>
   searchSales: (searchTerm: string) => Promise<Sale[]>
   refreshSales: () => Promise<void>
   goToPage: (page: number) => Promise<void>
@@ -99,6 +99,7 @@ export function SalesProvider({ children }: { children: ReactNode }) {
     try {
       const newSale = await SalesService.createSale(saleData, currentUser.id, requestId)
       setSales(prev => [newSale, ...prev.filter(sale => sale.id !== newSale.id)])
+      return newSale
     } catch (error) {
       throw error
     }
@@ -182,9 +183,10 @@ export function SalesProvider({ children }: { children: ReactNode }) {
     }
 
     try {
-      await SalesService.finalizeDraftSale(id, currentUser.id)
+      const finalizedSale = await SalesService.finalizeDraftSale(id, currentUser.id)
       await refreshProducts(undefined, { silent: true })
       await fetchSales(currentPage, false, dateRange)
+      return finalizedSale
     } catch (error) {
       throw error
     }
