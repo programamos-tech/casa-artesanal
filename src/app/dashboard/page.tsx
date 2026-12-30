@@ -12,7 +12,7 @@ import { useSales } from '@/contexts/sales-context'
 import { useProducts } from '@/contexts/products-context'
 import { useClients } from '@/contexts/clients-context'
 import { useAuth } from '@/contexts/auth-context'
-import { getCurrentUserStoreId, isMainStoreUser } from '@/lib/store-helper'
+import { getCurrentUser, getCurrentUserStoreId, isMainStoreUser } from '@/lib/store-helper'
 import { StoresService } from '@/lib/stores-service'
 import { RoleProtectedRoute } from '@/components/auth/role-protected-route'
 import { Sale } from '@/types'
@@ -128,6 +128,12 @@ export default function DashboardPage() {
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [isInitialLoading, setIsInitialLoading] = useState(true)
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
+  // Número de la última carga pedida: si llegan varias, solo cuenta la más reciente.
+  const loadSeqRef = useRef(0)
+  const isLoadingDataRef = useRef(false)
+  const loadedSessionKeyRef = useRef<string | null>(null)
+  // Ventas de hoy por las que ya se recargó, para no insistir si el panel no las incluye.
+  const requestedSaleIdsRef = useRef<Set<string>>(new Set())
   const [showCancelledModal, setShowCancelledModal] = useState(false)
   const [showTransferBreakdown, setShowTransferBreakdown] = useState(false)
   const transferTileRef = useRef<HTMLButtonElement>(null)
@@ -178,7 +184,7 @@ export default function DashboardPage() {
     }
   }, [clientsFromContext])
 
-  // Cargar información de la tienda actual y recargar datos cuando cambie el storeId
+  // Cargar información de la tienda actual
   useEffect(() => {
     const loadStoreInfo = async () => {
       const storeId = getCurrentUserStoreId()
@@ -197,8 +203,6 @@ export default function DashboardPage() {
         setCurrentStoreName(null)
         setCurrentStoreCity(null)
       }
-
-      loadDashboardData()
     }
     if (user) {
       loadStoreInfo()
@@ -510,12 +514,9 @@ export default function DashboardPage() {
     overrideRangeStart?: Date | null,
     overrideRangeEnd?: Date | null
   ) => {
+    const loadId = ++loadSeqRef.current
+    isLoadingDataRef.current = true
     try {
-      // Prevenir ejecuciones duplicadas
-      if (isRefreshing || isFiltering) {
-        return
-      }
-
       if (showLoading) {
         setIsRefreshing(true)
       }
@@ -586,6 +587,9 @@ export default function DashboardPage() {
         withTimeout(CreditsService.getCreditsSummary(), 15000)
       ])
 
+      // Mientras respondía se pidió otra carga (otro filtro o tienda): esta ya no aplica.
+      if (loadId !== loadSeqRef.current) return
+
       const sales = salesResult.status === 'fulfilled' ? salesResult.value : []
       const egresosData =
         egresosResult.status === 'fulfilled'
@@ -651,8 +655,11 @@ export default function DashboardPage() {
     } catch (error) {
       console.error('❌ [DASHBOARD] Error crítico en loadDashboardData:', error)
     } finally {
-      setIsInitialLoading(false)
-      setIsRefreshing(false)
+      if (loadId === loadSeqRef.current) {
+        isLoadingDataRef.current = false
+        setIsInitialLoading(false)
+        setIsRefreshing(false)
+      }
     }
   }
 
@@ -731,37 +738,33 @@ export default function DashboardPage() {
     loadAvailableYears()
   }, [])
 
-  // Cargar datos solo una vez al montar el componente
+  // Una sola carga al abrir. Con la sesión guardada empieza sin esperar a que se verifique; al
+  // verificarse la clave no cambia y no se repite. Solo se recarga si cambia el usuario o la tienda.
+  const sessionUser = user ?? getCurrentUser()
+  const sessionKey = sessionUser?.id
+    ? `${sessionUser.id}:${isMainStoreUser(sessionUser) ? 'main' : sessionUser.storeId}`
+    : null
   useEffect(() => {
-    // Solo cargar si no hay datos aún (evitar doble carga)
-    // El filtro inicial es 'today', así que cargará datos de hoy
-    if (allSales.length === 0) {
-      loadDashboardData()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []) // Solo ejecutar una vez al montar
+    if (!sessionKey || loadedSessionKeyRef.current === sessionKey) return
 
-  // Escuchar cambios en el storeId del usuario y recargar datos
-  useEffect(() => {
-    if (!user) return
-
-    const currentStoreId = getCurrentUserStoreId()
-
-    if (currentStoreId !== user.storeId) {
+    if (loadedSessionKeyRef.current !== null) {
       setAllSales([])
       setAllCredits([])
       setAllClients([])
       setAllProducts([])
       setAllPaymentRecords([])
       setSpecificProductsCache(new Map())
-      // Recargar datos
-      loadDashboardData()
+      requestedSaleIdsRef.current.clear()
     }
-  }, [user?.storeId])
+    loadedSessionKeyRef.current = sessionKey
+    loadDashboardData()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionKey])
 
   // Escuchar cambios en las ventas del contexto para actualizar el dashboard
   useEffect(() => {
-    if (sales.length === 0) return
+    // Antes de la primera carga no hay con qué comparar; en otros filtros, lo de hoy no aplica.
+    if (!lastUpdated || sales.length === 0 || effectiveDateFilter !== 'today') return
 
     const newSales = sales.filter(sale => {
       const saleDate = new Date(sale.createdAt)
@@ -771,17 +774,19 @@ export default function DashboardPage() {
       saleDay.setHours(0, 0, 0, 0)
       const isToday = saleDay.getTime() === today.getTime()
       const notInDashboard = !allSales.find(existingSale => existingSale.id === sale.id)
-      return isToday && notInDashboard
+      return isToday && notInDashboard && !requestedSaleIdsRef.current.has(sale.id)
     })
 
     if (newSales.length > 0) {
       const timeoutId = setTimeout(() => {
+        if (isLoadingDataRef.current) return // al terminar esa carga se vuelve a comparar
+        newSales.forEach(sale => requestedSaleIdsRef.current.add(sale.id))
         loadDashboardData(false, effectiveDateFilter, specificDate, selectedYear)
       }, 1000)
       return () => clearTimeout(timeoutId)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sales.length, allSales.length, sales])
+  }, [sales, allSales, lastUpdated, effectiveDateFilter])
 
   // Función para obtener fechas de filtro
   const getDateRange = (
