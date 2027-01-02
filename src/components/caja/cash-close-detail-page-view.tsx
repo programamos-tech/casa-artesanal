@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from 'react'
 import Link from 'next/link'
-import { ArrowLeft, ChevronDown } from 'lucide-react'
+import { ArrowLeft, ChevronDown, Send } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { CashSession } from '@/types'
 import type { CashCloseReportInput, CashCloseSaleLine } from '@/lib/cash-close-whatsapp'
@@ -10,13 +10,30 @@ import {
   cashSessionDifferenceTone,
   getCashSessionDifferenceView,
 } from '@/lib/cash-sessions-service'
-import { paymentLabel, formatDateTimeCo } from '@/lib/cash-close-whatsapp'
+import {
+  CAJA_WHATSAPP_PHONE,
+  buildCashCloseDetailUrl,
+  buildCashCloseWhatsAppMessage,
+  buildWhatsAppDeepLink,
+  formatDateTimeCo,
+  paymentLabel,
+} from '@/lib/cash-close-whatsapp'
 import { StatusDot } from '@/components/dashboard/report-ui'
 import { PaymentMethodLabel, getPaymentMethodMeta } from '@/components/sales/payment-method-label'
 import { cashMoney as money } from './cash-ui'
 
-const detailGhostClass =
-  'casa-artesanal-preserve-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-zinc-200 px-2.5 text-[13px] font-medium leading-none text-zinc-700 transition-colors hover:bg-zinc-50 hover:text-zinc-900 dark:border-white/[0.12] dark:text-white/80 dark:hover:bg-white/[0.06] dark:hover:text-white [&_svg]:size-3.5 [&_svg]:shrink-0'
+const detailActionClass =
+  'casa-artesanal-preserve-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium leading-none transition-colors [&_svg]:size-3.5 [&_svg]:shrink-0'
+
+const detailGhostClass = cn(
+  detailActionClass,
+  'border border-zinc-200 text-zinc-700 hover:bg-zinc-50 hover:text-zinc-900 dark:border-white/[0.12] dark:text-white/80 dark:hover:bg-white/[0.06] dark:hover:text-white'
+)
+
+const detailPrimaryClass = cn(
+  detailActionClass,
+  'bg-zinc-900 text-white hover:bg-zinc-700 dark:bg-white dark:text-zinc-900 dark:hover:bg-zinc-200'
+)
 
 const panelClass =
   'casa-artesanal-card-surface flex min-h-0 flex-col overflow-hidden rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900/40'
@@ -175,6 +192,18 @@ export function CashCloseDetailPageView({ session, report }: CashCloseDetailPage
   const salesTotal = report.sales.reduce((sum, sale) => sum + (sale.total || 0), 0)
   const egresosTotal = report.egresos.reduce((sum, e) => sum + (e.amount || 0), 0)
 
+  // Enlace directo (no window.open): el navegador no lo bloquea y sirve para reenviar cualquier cierre.
+  const whatsappUrl =
+    session.status === 'closed'
+      ? buildWhatsAppDeepLink(
+          CAJA_WHATSAPP_PHONE,
+          buildCashCloseWhatsAppMessage({
+            ...report,
+            detailUrl: buildCashCloseDetailUrl(session.id, window.location.origin),
+          })
+        )
+      : null
+
   const digitalLines = [
     { label: 'Nequi', value: report.salesNequi },
     { label: 'Bancolombia', value: report.salesBancolombia },
@@ -222,10 +251,24 @@ export function CashCloseDetailPageView({ session, report }: CashCloseDetailPage
             </p>
           ) : null}
         </div>
-        <Link href="/caja" className={cn(detailGhostClass, 'self-end sm:self-auto')}>
-          <ArrowLeft strokeWidth={1.75} />
-          Volver
-        </Link>
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 self-end sm:self-auto">
+          <Link href="/caja" className={detailGhostClass}>
+            <ArrowLeft strokeWidth={1.75} />
+            Volver
+          </Link>
+          {whatsappUrl ? (
+            <a
+              href={whatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={detailPrimaryClass}
+              title="Abre el chat de Efraín con el informe de este cierre"
+            >
+              <Send strokeWidth={1.75} />
+              Enviar a Efraín
+            </a>
+          ) : null}
+        </div>
       </div>
 
       <div className="mt-4 grid gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">

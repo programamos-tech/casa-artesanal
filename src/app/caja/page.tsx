@@ -23,9 +23,9 @@ import { cn } from '@/lib/utils'
 import { StatusDot } from '@/components/dashboard/report-ui'
 import { formatDateTimeCo } from '@/lib/cash-close-whatsapp'
 import {
-  closeCashCloseWhatsAppPreviews,
+  closeCashCloseWhatsAppPreview,
   notifyCashCloseWhatsApp,
-  openCashCloseWhatsAppPreviews,
+  openCashCloseWhatsAppPreview,
 } from '@/lib/notify-cash-close'
 
 const detailActionClass =
@@ -158,7 +158,7 @@ export default function CajaPage() {
     }
 
     setClosing(true)
-    const previewWindows = openCashCloseWhatsAppPreviews()
+    const previewWindow = openCashCloseWhatsAppPreview()
     try {
       const res = await fetch('/api/caja/close', {
         method: 'POST',
@@ -172,18 +172,18 @@ export default function CajaPage() {
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok || !data?.session?.id) {
-        closeCashCloseWhatsAppPreviews(previewWindows)
+        closeCashCloseWhatsAppPreview(previewWindow)
         toast.error(
           typeof data?.error === 'string' ? data.error : 'No se pudo cerrar la caja'
         )
         return
       }
 
-      await notifyCashCloseWhatsApp(data.session.id, previewWindows)
+      await notifyCashCloseWhatsApp(data.session.id, previewWindow)
       setDayModal(false)
       router.push(`/caja/${data.session.id}`)
     } catch (error) {
-      closeCashCloseWhatsAppPreviews(previewWindows)
+      closeCashCloseWhatsAppPreview(previewWindow)
       console.error('close cash:', error)
       toast.error(
         error instanceof Error ? error.message : 'Error inesperado al cerrar la caja'
