@@ -1,25 +1,24 @@
 import { toast } from 'sonner'
 
-/** Abre pestañas en el clic (gesto de usuario) para no bloquear WhatsApp después del fetch. */
-export function openCashCloseWhatsAppPreviews(): Window[] {
-  return [window.open('about:blank', '_blank'), window.open('about:blank', '_blank')].filter(
-    (w): w is Window => Boolean(w)
-  )
+const RESEND_HINT = 'usa «Enviar a Efraín» en el detalle del cierre.'
+
+/** Abre la pestaña en el clic (gesto de usuario) para que el navegador no la bloquee tras el fetch. */
+export function openCashCloseWhatsAppPreview(): Window | null {
+  return window.open('about:blank', '_blank')
 }
 
-export function closeCashCloseWhatsAppPreviews(previewWindows: Window[]) {
-  for (const w of previewWindows) {
-    try {
-      w.close()
-    } catch {
-      /* ignore */
-    }
+export function closeCashCloseWhatsAppPreview(previewWindow: Window | null) {
+  try {
+    previewWindow?.close()
+  } catch {
+    /* ignore */
   }
 }
 
+/** Abre el chat de Efraín con el informe listo. El envío lo confirma la persona en WhatsApp. */
 export async function notifyCashCloseWhatsApp(
   sessionId: string,
-  previewWindows: Window[]
+  previewWindow: Window | null
 ): Promise<void> {
   try {
     const res = await fetch('/api/caja/notify-close', {
@@ -28,59 +27,37 @@ export async function notifyCashCloseWhatsApp(
       body: JSON.stringify({ sessionId }),
     })
     const data = await res.json().catch(() => ({}))
-    if (!res.ok) {
-      closeCashCloseWhatsAppPreviews(previewWindows)
+
+    if (res.ok && data.sent) {
+      closeCashCloseWhatsAppPreview(previewWindow)
+      toast.success('Informe enviado por WhatsApp a Efraín')
+      return
+    }
+
+    const url = res.ok && typeof data.whatsappUrl === 'string' ? data.whatsappUrl : null
+    if (!url) {
+      closeCashCloseWhatsAppPreview(previewWindow)
       toast.message('Caja cerrada', {
-        description: 'No se pudo preparar el WhatsApp del informe.',
+        description: `No se pudo preparar el WhatsApp: ${RESEND_HINT}`,
       })
       return
     }
 
-    const phonesLabel =
-      typeof data.phonesLabel === 'string' && data.phonesLabel
-        ? data.phonesLabel
-        : '+57 320 5689053, +57 315 2802343'
-
-    if (data.sent) {
-      closeCashCloseWhatsAppPreviews(previewWindows)
-      toast.success(`Informe enviado por WhatsApp a ${phonesLabel}`)
-      return
-    }
-
-    const urls: string[] = Array.isArray(data.whatsappUrls)
-      ? data.whatsappUrls.filter((u: unknown): u is string => typeof u === 'string')
-      : data.whatsappUrl
-        ? [data.whatsappUrl]
-        : []
-
-    if (urls.length > 0) {
-      urls.forEach((url, index) => {
-        const win = previewWindows[index]
-        if (win) {
-          win.location.href = url
-        } else {
-          window.open(url, '_blank', 'noopener,noreferrer')
-        }
-      })
-      for (let i = urls.length; i < previewWindows.length; i++) {
-        try {
-          previewWindows[i].close()
-        } catch {
-          /* ignore */
-        }
-      }
-      toast.success('Caja cerrada', {
-        description: `WhatsApp listo para ${phonesLabel}. Confirma Enviar en cada chat.`,
+    const win = previewWindow && !previewWindow.closed ? previewWindow : window.open('', '_blank')
+    if (!win) {
+      toast.message('Caja cerrada', {
+        description: `El navegador bloqueó WhatsApp: ${RESEND_HINT}`,
       })
       return
     }
-
-    closeCashCloseWhatsAppPreviews(previewWindows)
-    toast.success('Caja cerrada')
+    win.location.href = url
+    toast.success('Caja cerrada', {
+      description: `Falta pulsar Enviar en el chat de Efraín. Si no sale, ${RESEND_HINT}`,
+    })
   } catch {
-    closeCashCloseWhatsAppPreviews(previewWindows)
+    closeCashCloseWhatsAppPreview(previewWindow)
     toast.message('Caja cerrada', {
-      description: 'Revisa el historial; el WhatsApp no se pudo abrir.',
+      description: `No se pudo abrir WhatsApp: ${RESEND_HINT}`,
     })
   }
 }

@@ -1,27 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { CashSessionsService } from '@/lib/cash-sessions-service'
 import {
+  CAJA_WHATSAPP_PHONE,
+  buildCashCloseDetailUrl,
   buildCashCloseWhatsAppMessage,
   buildWhatsAppDeepLink,
-  formatPhonesForDisplay,
-  getCajaWhatsAppPhones,
-  sendWhatsAppViaCallMeBotToAll,
+  sendWhatsAppViaCallMeBot,
 } from '@/lib/cash-close-whatsapp'
-
-function resolveAppOrigin(request: NextRequest): string {
-  const fromEnv = (process.env.NEXT_PUBLIC_APP_URL || '').trim().replace(/\/$/, '')
-  if (fromEnv) return fromEnv
-  try {
-    return new URL(request.url).origin
-  } catch {
-    return ''
-  }
-}
 
 /**
  * POST /api/caja/notify-close
- * Genera el informe de cierre y lo envía por WhatsApp a todos los destinatarios
- * (CallMeBot si hay key) o devuelve enlaces wa.me con el texto listo.
+ * Genera el informe de cierre y lo envía por WhatsApp a Efraín
+ * (CallMeBot si hay key) o devuelve el enlace wa.me con el texto listo.
  */
 export async function POST(request: NextRequest) {
   try {
@@ -37,28 +27,20 @@ export async function POST(request: NextRequest) {
     }
 
     const { report } = await CashSessionsService.buildCloseReportMessage(session)
-    const origin = resolveAppOrigin(request)
-    const detailUrl = origin ? `${origin}/caja/${sessionId}` : null
+    const detailUrl = buildCashCloseDetailUrl(sessionId, new URL(request.url).origin)
     const message = buildCashCloseWhatsAppMessage({
       ...report,
       detailUrl,
     })
-    const phones = getCajaWhatsAppPhones()
-    const whatsappUrls = phones.map((phone) => buildWhatsAppDeepLink(phone, message))
-
-    const auto = await sendWhatsAppViaCallMeBotToAll(phones, message)
+    const auto = await sendWhatsAppViaCallMeBot(CAJA_WHATSAPP_PHONE, message)
 
     return NextResponse.json({
       success: true,
-      phones,
-      phonesLabel: formatPhonesForDisplay(phones),
       message,
       detailUrl,
-      whatsappUrl: whatsappUrls[0] || null,
-      whatsappUrls,
-      sent: auto.sentAll,
-      sentCount: auto.sentCount,
-      sendError: auto.errors.length ? auto.errors.join('; ') : null,
+      whatsappUrl: buildWhatsAppDeepLink(CAJA_WHATSAPP_PHONE, message),
+      sent: auto.sent,
+      sendError: auto.error ?? null,
     })
   } catch (error) {
     console.error('notify-close:', error)

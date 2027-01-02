@@ -16,6 +16,7 @@ import { appModalOverlayClass, appModalPanelClass } from '@/lib/app-modal'
 import { cn } from '@/lib/utils'
 import { useSubmitLock } from '@/hooks/use-submit-lock'
 import { toast } from 'sonner'
+import { notifyCashCloseWhatsApp, openCashCloseWhatsAppPreview } from '@/lib/notify-cash-close'
 
 interface CloseCashModalProps {
   isOpen: boolean
@@ -91,81 +92,6 @@ export function CloseCashModal({ isOpen, session, live, onClose, onClosed }: Clo
     !saving &&
     !submitLocked
 
-  const notifyWhatsApp = async (sessionId: string, previewWindows: Window[]) => {
-    const closePreviews = () => {
-      for (const w of previewWindows) {
-        try {
-          w.close()
-        } catch {
-          /* ignore */
-        }
-      }
-    }
-
-    try {
-      const res = await fetch('/api/caja/notify-close', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId }),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        closePreviews()
-        toast.message('Caja cerrada', {
-          description: 'No se pudo preparar el WhatsApp del informe.',
-        })
-        return
-      }
-
-      const phonesLabel =
-        typeof data.phonesLabel === 'string' && data.phonesLabel
-          ? data.phonesLabel
-          : '+57 320 5689053, +57 315 2802343'
-
-      if (data.sent) {
-        closePreviews()
-        toast.success(`Informe enviado por WhatsApp a ${phonesLabel}`)
-        return
-      }
-
-      const urls: string[] = Array.isArray(data.whatsappUrls)
-        ? data.whatsappUrls.filter((u: unknown): u is string => typeof u === 'string')
-        : data.whatsappUrl
-          ? [data.whatsappUrl]
-          : []
-
-      if (urls.length > 0) {
-        urls.forEach((url, index) => {
-          const win = previewWindows[index]
-          if (win) {
-            win.location.href = url
-          } else {
-            window.open(url, '_blank', 'noopener,noreferrer')
-          }
-        })
-        for (let i = urls.length; i < previewWindows.length; i++) {
-          try {
-            previewWindows[i].close()
-          } catch {
-            /* ignore */
-          }
-        }
-        toast.success('Caja cerrada', {
-          description: `WhatsApp listo para ${phonesLabel}. Confirma Enviar en cada chat.`,
-        })
-        return
-      }
-
-      closePreviews()
-      toast.success('Caja cerrada')
-    } catch {
-      closePreviews()
-      toast.message('Caja cerrada', {
-        description: 'Revisa el historial; el WhatsApp no se pudo abrir.',
-      })
-    }
-  }
-
   const handleReveal = () => {
     if (!hasCountedInput) {
       toast.error('Cuenta el efectivo físico e ingresa el monto primero.')
@@ -220,12 +146,7 @@ export function CloseCashModal({ isOpen, session, live, onClose, onClosed }: Clo
         return
       }
 
-      const previewWindows = [
-        window.open('about:blank', '_blank'),
-        window.open('about:blank', '_blank'),
-      ].filter((w): w is Window => Boolean(w))
-
-      await notifyWhatsApp(data.session.id, previewWindows)
+      await notifyCashCloseWhatsApp(data.session.id, openCashCloseWhatsAppPreview())
       await onClosed(data.session.id)
     } catch (error) {
       console.error('close cash:', error)
