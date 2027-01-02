@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
+import { BereaSignature } from '@/components/ui/berea-signature'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Eye, EyeOff, Loader2, Mail, Lock } from 'lucide-react'
 import { useRouter } from 'next/navigation'
@@ -204,26 +205,7 @@ export default function LoginPage() {
 
             <footer className="mt-12 space-y-2 text-left text-sm text-zinc-600 dark:text-zinc-500">
               <p>© 2026 Casa Artesanal. Todos los derechos reservados.</p>
-              <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-500">
-                Desarrollado por{' '}
-                <a
-                  href="https://programamos.st"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-medium text-zinc-700 transition-colors hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100"
-                >
-                  programamos.st
-                </a>
-                {' · '}
-                <a
-                  href="https://programamos.st"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-medium text-zinc-700 transition-colors hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100"
-                >
-                  Descubre más aquí
-                </a>
-              </p>
+              <BereaSignature className="text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100" />
             </footer>
           </div>
         </div>
